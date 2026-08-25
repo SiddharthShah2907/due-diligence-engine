@@ -316,7 +316,7 @@ def fetch_dynamic_sec_universe(identity: str | None = None, timeout: int = 30) -
     universe rather than a definitive security master.
     """
     ua = identity or "DueDiligenceEngine research@example.com"
-    req = Request(SEC_TICKER_EXCHANGE_URL, headers={"User-Agent": ua, "Accept-Encoding": "gzip, deflate"})
+    req = Request(SEC_TICKER_EXCHANGE_URL, headers={"User-Agent": ua, "Accept-Encoding": "identity"})
     with urlopen(req, timeout=timeout) as response:
         payload = json.load(response)
 
