@@ -371,7 +371,20 @@ if page == "Opportunity Scanner":
                 }
                 for r in results
             ])
-            st.dataframe(table, use_container_width=True, hide_index=True)
+            st.dataframe(
+                table,
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+        "Screen Fit": st.column_config.NumberColumn("Screen Fit", format="%.0f"),
+        "Investment Score": st.column_config.NumberColumn("Investment Score", format="%.1f"),
+        "Risk Score": st.column_config.NumberColumn("Risk Score", format="%.1f"),
+        "Revenue Growth": st.column_config.NumberColumn("Revenue Growth", format="%.1f%%"),
+        "Operating Margin": st.column_config.NumberColumn("Operating Margin", format="%.1f%%"),
+        "FCF Conversion": st.column_config.NumberColumn("FCF Conversion", format="%.1f%%"),
+        "Net Debt / EBITDA": st.column_config.NumberColumn("Net Debt / EBITDA", format="%.2fx"),
+                },
+            )
             pick = st.selectbox("Open research for", [r.ticker for r in results])
             if st.button("Open Company Research", type="primary"):
                 st.session_state["research_ticker"] = pick
@@ -469,8 +482,8 @@ elif page == "Company Research" or st.session_state.get("auto_analyse"):
         with tabs[0]:
             st.dataframe(
                 pd.DataFrame(pack.quant_table, columns=["Metric", "Value"]),
-                use_container_width=True,
-                hide_index=True,
+                            use_container_width=True,
+                            hide_index=True,
             )
             if pack.profile.notes:
                 with st.expander("Data-quality notes"):
@@ -516,8 +529,8 @@ elif page == "Company Research" or st.session_state.get("auto_analyse"):
             if v and v.available:
                 st.dataframe(
                     pd.DataFrame(valuation_summary_table(v), columns=["Metric", "Value"]),
-                    hide_index=True,
-                    use_container_width=True,
+                                hide_index=True,
+                                use_container_width=True,
                 )
                 for n in v.notes or []:
                     st.caption(n)
@@ -528,8 +541,8 @@ elif page == "Company Research" or st.session_state.get("auto_analyse"):
                             [{"Multiple": k, "Premium/Discount": v_}
                              for k, v_ in pack.peer_valuation.premium_discount.items()],
                         ),
-                        hide_index=True,
-                        use_container_width=True,
+                                    hide_index=True,
+                                    use_container_width=True,
                     )
             else:
                 st.warning("Valuation withheld — market data not available.")
@@ -594,8 +607,8 @@ elif page == "Company Research" or st.session_state.get("auto_analyse"):
                     {"Dimension": d.name, "Score": round(d.score, 2), "Weight": f"{d.weight:.0%}", "Rationale": d.rationale}
                     for d in pack.scorecard.dimensions
                 ]),
-                hide_index=True,
-                use_container_width=True,
+                            hide_index=True,
+                            use_container_width=True,
             )
             st.caption("Weights are fixed defaults; override in code via DEFAULT_WEIGHTS.")
 
