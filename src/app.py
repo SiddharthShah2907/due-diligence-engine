@@ -47,12 +47,109 @@ st.set_page_config(
 
 st.markdown(
     """
-    <style>
-    .block-container { padding-top: 1.2rem; padding-bottom: 2rem; }
-    h1 { font-weight: 600; letter-spacing: -0.02em; }
-    div[data-testid="stMetricValue"] { font-size: 1.35rem; }
-    .dd-muted { color: #6b7280; font-size: 0.9rem; }
-    </style>
+        <style>
+        .block-container {
+            max-width: 1500px;
+            padding-top: 2.2rem;
+            padding-bottom: 3rem;
+            padding-left: 3rem;
+            padding-right: 3rem;
+        }
+
+        h1, h2, h3 {
+            font-weight: 650 !important;
+            letter-spacing: -0.025em;
+        }
+
+        h1 {
+            font-size: 2.35rem !important;
+            margin-bottom: 0.35rem !important;
+        }
+
+        h2 {
+            font-size: 1.55rem !important;
+            margin-top: 1.8rem !important;
+        }
+
+        h3 {
+            font-size: 1.15rem !important;
+        }
+
+        .stApp {
+            background: linear-gradient(
+                180deg,
+                #f8fafc 0%,
+                #ffffff 32%,
+                #f8fafc 100%
+            );
+        }
+
+        section[data-testid="stSidebar"] {
+            border-right: 1px solid rgba(15, 23, 42, 0.08);
+        }
+
+        div[data-testid="stMetric"] {
+            background: rgba(255, 255, 255, 0.92);
+            border: 1px solid rgba(15, 23, 42, 0.08);
+            border-radius: 14px;
+            padding: 1rem 1.15rem;
+            box-shadow: 0 3px 12px rgba(15, 23, 42, 0.045);
+        }
+
+        div[data-testid="stMetricLabel"] {
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.055em;
+        }
+
+        div[data-testid="stMetricValue"] {
+            font-size: 1.55rem;
+            font-weight: 700;
+            color: #0f172a;
+        }
+
+        div[data-baseweb="input"],
+        div[data-baseweb="select"] > div {
+            border-radius: 9px;
+        }
+
+        .stButton > button {
+            border-radius: 9px;
+            font-weight: 600;
+            min-height: 2.6rem;
+            transition: all 0.15s ease;
+        }
+
+        .stButton > button:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 5px 14px rgba(15, 23, 42, 0.12);
+        }
+
+        div[data-testid="stExpander"] {
+            border: 1px solid rgba(15, 23, 42, 0.08);
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.78);
+            overflow: hidden;
+        }
+
+        div[data-testid="stDataFrame"] {
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid rgba(15, 23, 42, 0.08);
+        }
+
+        hr {
+            margin-top: 1.4rem !important;
+            margin-bottom: 1.4rem !important;
+            border-color: rgba(15, 23, 42, 0.08) !important;
+        }
+
+        footer {
+            visibility: hidden;
+        }
+        </style>
     """,
     unsafe_allow_html=True,
 )
