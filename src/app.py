@@ -38,6 +38,11 @@ from src.analysis.universe import (
 # ---------------------------------------------------------------------------
 # Page config & light CSS
 # ---------------------------------------------------------------------------
+st.caption("INVESTMENT RESEARCH PLATFORM")
+st.title("Due Diligence Engine")
+st.write("Screen companies. Benchmark fundamentals. Find investment opportunities.")
+st.divider()
+
 st.set_page_config(
     page_title="Due Diligence Engine",
     page_icon="◆",
