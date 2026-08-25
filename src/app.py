@@ -253,6 +253,9 @@ if page == "Opportunity Scanner":
 
     left, right = st.columns([1, 2])
     with left:
+        st.subheader("Investment Criteria")
+        st.caption("Define the financial profile and risk tolerance for companies you want to surface.")
+
         preset_name = st.selectbox("Investment mandate", list(MANDATE_PRESETS.keys()))
         base = MANDATE_PRESETS[preset_name]
         st.caption(base.description)
