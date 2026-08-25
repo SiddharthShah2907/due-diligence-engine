@@ -38,42 +38,6 @@ from src.analysis.universe import (
 # ---------------------------------------------------------------------------
 # Page config & light CSS
 # ---------------------------------------------------------------------------
-st.markdown(
-    """
-    <div style="
-        padding: 0.4rem 0 1.8rem 0;
-        border-bottom: 1px solid #e4e7ec;
-        margin-bottom: 1.8rem;
-    ">
-        <div style="
-            color: #2563eb;
-            font-size: 0.75rem;
-            font-weight: 800;
-            letter-spacing: 0.14em;
-            text-transform: uppercase;
-            margin-bottom: 0.35rem;
-        ">Investment Research Platform</div>
-
-        <div style="
-            color: #172033;
-            font-size: 2.65rem;
-            line-height: 1.05;
-            font-weight: 800;
-            letter-spacing: -0.04em;
-        ">Due Diligence Engine</div>
-
-        <div style="
-            color: #667085;
-            font-size: 1rem;
-            margin-top: 0.65rem;
-        ">
-            Screen companies. Benchmark fundamentals. Find investment opportunities.
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
 st.set_page_config(
     page_title="Due Diligence Engine",
     page_icon="◆",
