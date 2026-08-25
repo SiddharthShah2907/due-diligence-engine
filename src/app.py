@@ -28,7 +28,12 @@ from src.analysis.red_flags import detect_red_flags
 from src.analysis.screening import (
     MANDATE_PRESETS, MandateCriteria, evaluate_mandate, rank_screen_results,
 )
-from src.analysis.universe import DEFAULT_UNIVERSE
+from src.analysis.universe import (
+    DEFAULT_UNIVERSE,
+    dynamic_tickers,
+    dynamic_universe_summary,
+    fetch_dynamic_sec_universe,
+)
 
 # ---------------------------------------------------------------------------
 # Page config & light CSS
@@ -159,7 +164,34 @@ if page == "Opportunity Scanner":
             max_pe = st.number_input("Max P/E (−1 = off)", value=float(base.max_pe if base.max_pe is not None else -1.0), format="%.1f", key="mpe")
             max_eve = st.number_input("Max EV/EBITDA (−1 = off)", value=float(base.max_ev_ebitda if base.max_ev_ebitda is not None else -1.0), format="%.1f", key="meve")
             max_risk = st.number_input("Max risk score", value=float(base.max_risk_score or 10.0), format="%.1f", key="mr")
-        n_scan = st.slider("Names to screen", 5, min(40, len(DEFAULT_UNIVERSE)), 12)
+        @st.cache_data(ttl=86400, show_spinner=False)
+        def _load_market_universe():
+            identity = os.getenv("EDGAR_IDENTITY", "DueDiligenceEngine research@example.com")
+            return fetch_dynamic_sec_universe(identity=identity)
+
+        try:
+            market_rows = _load_market_universe()
+            market_tickers = dynamic_tickers(market_rows)
+            market_summary = dynamic_universe_summary(market_rows)
+            st.metric("Eligible SEC-listed candidates", f"{len(market_tickers):,}")
+            st.caption("Universe refreshes every 24 hours. Full financial analysis is only run for the names you choose below.")
+            universe_mode = st.selectbox(
+                "Universe",
+                ["All SEC-listed operating-company candidates", "Legacy research universe"],
+                index=0,
+            )
+        except Exception as ex:
+            market_rows = []
+            market_tickers = []
+            market_summary = {}
+            universe_mode = "Legacy research universe"
+            st.warning(f"Live SEC universe unavailable; using legacy research universe. {ex}")
+
+        active_universe = market_tickers if universe_mode.startswith("All SEC") and market_tickers else DEFAULT_UNIVERSE
+        max_scan = min(250, len(active_universe))
+        default_scan = min(25, max_scan)
+        n_scan = st.slider("Companies to analyse this run", 5, max_scan, default_scan)
+        scan_random = st.checkbox("Sample across the universe instead of alphabetical order", value=True, help="Uses a deterministic hash-based sample so each run is not biased toward tickers beginning with A.")
         run_scan = st.button("Run screen", type="primary", use_container_width=True)
 
     mandate = MandateCriteria(
@@ -178,7 +210,14 @@ if page == "Opportunity Scanner":
 
     with right:
         if run_scan:
-            tickers = DEFAULT_UNIVERSE[:n_scan]
+            if scan_random:
+                # Deterministic pseudo-random ordering: reproducible without making
+                # alphabetical position a hidden selection criterion.
+                import hashlib
+                tickers = sorted(active_universe, key=lambda t: hashlib.sha256(t.encode()).hexdigest())[:n_scan]
+            else:
+                tickers = active_universe[:n_scan]
+            st.caption(f"Universe: {len(active_universe):,} candidates · Analysing: {len(tickers)} · Deep SEC financial fetches: {len(tickers)}")
             results = []
             bar = st.progress(0)
             status = st.empty()

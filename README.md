@@ -115,6 +115,12 @@ Covers financial engine, valuation, scorecard, red flags, peers, screening, back
 
 ---
 
+## Opportunity Scanner universe
+
+The live Opportunity Scanner uses the SEC's current exchange/ticker mapping as a dynamic candidate universe rather than a hard-coded alphabetical list. The app caches the discovery metadata for 24 hours and then performs the expensive SEC/XBRL financial analysis only for the number of companies selected for the run. This avoids pretending that a small hard-coded sample represents the market and avoids fetching thousands of full filings at once.
+
+The SEC notes that its ticker/CIK/exchange association files are periodically updated and are not guaranteed to be complete or perfectly accurate; they are therefore treated as a candidate universe, not a definitive security master. Full-company analysis remains constrained by SEC/API throughput and data availability.
+
 ## Limitations
 
 - US SEC focus; XBRL quality varies by issuer  

@@ -13,6 +13,10 @@ Delisted / bankrupt names are largely absent — documented as a bias, not solve
 
 from __future__ import annotations
 
+import json
+import re
+from urllib.request import Request, urlopen
+
 # ticker -> (sector, size_tier)
 # size_tier: mega | large | mid  (rough market-cap bands; not used for selection bias)
 
@@ -283,4 +287,84 @@ def universe_summary() -> dict:
             "Universe is defined from currently traded tickers. "
             "Delisted and bankrupt firms are largely absent."
         ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Dynamic SEC-listed universe for the live Opportunity Scanner
+# ---------------------------------------------------------------------------
+
+SEC_TICKER_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
+
+# The SEC mapping contains exchange-listed securities, not a perfect security-
+# master. These name patterns remove common non-operating security wrappers
+# (ETFs, funds, warrants, units, preferreds, notes, etc.) while retaining
+# ordinary public operating companies, including ADRs where applicable.
+_NON_OPERATING_PATTERNS = re.compile(
+    r"\b(ETF|ETN|FUND|TRUST|WARRANT|RIGHTS?|UNITS?|PREFERRED|PREF|NOTE|DEBENTURE|SPAC)\b",
+    re.IGNORECASE,
+)
+
+
+def fetch_dynamic_sec_universe(identity: str | None = None, timeout: int = 30) -> list[dict[str, str]]:
+    """Fetch the SEC's current exchange/ticker mapping.
+
+    Returns one row per ticker with ticker, company name, CIK and exchange.
+    This is discovery metadata only; it does not fetch company financials.
+    The SEC periodically updates this file and notes that its accuracy/scope
+    is not guaranteed, so callers should treat it as a current candidate
+    universe rather than a definitive security master.
+    """
+    ua = identity or "DueDiligenceEngine research@example.com"
+    req = Request(SEC_TICKER_EXCHANGE_URL, headers={"User-Agent": ua, "Accept-Encoding": "gzip, deflate"})
+    with urlopen(req, timeout=timeout) as response:
+        payload = json.load(response)
+
+    fields = [str(x).lower() for x in payload.get("fields", [])]
+    rows = payload.get("data", [])
+    idx = {name: i for i, name in enumerate(fields)}
+
+    def val(row, *names):
+        for name in names:
+            i = idx.get(name.lower())
+            if i is not None and i < len(row):
+                return row[i]
+        return ""
+
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for row in rows:
+        ticker = str(val(row, "ticker")).strip().upper()
+        name = str(val(row, "name", "company_name")).strip()
+        cik = str(val(row, "cik", "cik_str")).strip()
+        exchange = str(val(row, "exchange")).strip()
+        if not ticker or not name or ticker in seen:
+            continue
+        # Keep exchange-listed securities with a real ticker; remove obvious
+        # wrappers that are not appropriate for this operating-company screen.
+        if not exchange or _NON_OPERATING_PATTERNS.search(name):
+            continue
+        if any(ch in ticker for ch in ("/", "^", "=")):
+            continue
+        seen.add(ticker)
+        out.append({"ticker": ticker, "company_name": name, "cik": cik, "exchange": exchange})
+
+    return sorted(out, key=lambda x: x["ticker"])
+
+
+def dynamic_tickers(rows: list[dict[str, str]]) -> list[str]:
+    """Return deterministic ticker ordering from a fetched SEC universe."""
+    return [r["ticker"] for r in rows]
+
+
+def dynamic_universe_summary(rows: list[dict[str, str]]) -> dict:
+    exchanges: dict[str, int] = {}
+    for r in rows:
+        ex = r.get("exchange", "Unknown") or "Unknown"
+        exchanges[ex] = exchanges.get(ex, 0) + 1
+    return {
+        "n_tickers": len(rows),
+        "exchanges": dict(sorted(exchanges.items())),
+        "source": SEC_TICKER_EXCHANGE_URL,
+        "description": "Current SEC exchange/ticker candidate universe; non-operating security wrappers are filtered by name heuristics.",
     }
