@@ -222,6 +222,7 @@ def evaluate_mandate(
     return ScreenResult(
         ticker=profile.ticker,
         company_name=company_name or profile.company_name or profile.ticker,
+        sector=sector_of(profile.ticker),
         mandate_name=mandate.name,
         fit_score=round(fit, 1),
         n_pass=n_pass,

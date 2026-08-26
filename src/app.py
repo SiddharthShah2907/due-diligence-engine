@@ -359,6 +359,7 @@ if page == "Opportunity Scanner":
             table = pd.DataFrame([
                 {
                     "Ticker": r.ticker,
+                    "Sector": r.sector,
                     "Fit %": r.fit_score,
                     "Pass": r.n_pass,
                     "Fail": r.n_fail,

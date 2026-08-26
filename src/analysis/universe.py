@@ -261,12 +261,106 @@ UNIVERSE_META: dict[str, tuple[str, str]] = {
 DEFAULT_UNIVERSE: list[str] = sorted(UNIVERSE_META.keys())
 
 
+_SEC_SIC_CACHE: dict[str, str] = {}
+
+
+def _sector_from_sic(sic: int | None) -> str:
+    if sic is None:
+        try:
+            sic = int(sic)
+        except (TypeError, ValueError):
+            return "Unknown"
+        return "Unknown"
+
+    # Broad sectors used by the Opportunity Scanner.
+    if 100 <= sic <= 1499:
+        return "Energy"
+    if 1500 <= sic <= 1799:
+        return "Consumer Discretionary"
+    if 2000 <= sic <= 3999:
+        return "Consumer Staples"
+    if 4000 <= sic <= 4999:
+        return "Industrials"
+    if 5000 <= sic <= 5199:
+        return "Consumer Discretionary"
+    if 5200 <= sic <= 5999:
+        return "Consumer Discretionary"
+    if 6000 <= sic <= 6799:
+        return "Financials"
+    if 7000 <= sic <= 7299:
+        return "Consumer Discretionary"
+    if 7300 <= sic <= 7399:
+        return "Technology"
+    if 7400 <= sic <= 8999:
+        return "Industrials"
+    if 9000 <= sic <= 9999:
+        return "Industrials"
+    return "Unknown"
+
+
+def _fetch_sec_sector(ticker: str) -> str:
+    ticker = ticker.upper()
+    if ticker in _SEC_SIC_CACHE:
+        return _SEC_SIC_CACHE[ticker]
+
+    try:
+        rows = fetch_dynamic_sec_universe()
+        match = next((r for r in rows if r["ticker"] == ticker), None)
+        if not match or not match.get("cik"):
+            _SEC_SIC_CACHE[ticker] = "Unknown"
+            return "Unknown"
+
+        cik = str(match["cik"]).zfill(10)
+        ua = "DueDiligenceEngine research@example.com"
+        req = Request(
+            f"https://data.sec.gov/submissions/CIK{cik}.json",
+            headers={"User-Agent": ua, "Accept-Encoding": "identity"},
+        )
+
+        with urlopen(req, timeout=15) as response:
+            payload = json.load(response)
+
+        sic_raw = payload.get("sic")
+        sic_description = str(payload.get("sicDescription") or "").lower()
+
+        sector = _sector_from_sic(int(sic_raw)) if sic_raw else "Unknown"
+
+        # Foreign issuers sometimes have a useful SIC description even
+        # when the numeric SIC is absent.
+        if sector == "Unknown":
+            if any(x in sic_description for x in ("oil", "gas", "petroleum", "energy", "mining")):
+                sector = "Energy"
+            elif any(x in sic_description for x in ("bank", "finance", "financial", "insurance", "credit")):
+                sector = "Financials"
+            elif any(x in sic_description for x in ("software", "computer", "technology", "semiconductor", "internet")):
+                sector = "Technology"
+            elif any(x in sic_description for x in ("retail", "restaurant", "hotel", "apparel", "consumer")):
+                sector = "Consumer Discretionary"
+            elif any(x in sic_description for x in ("food", "beverage", "household", "tobacco")):
+                sector = "Consumer Staples"
+            elif any(x in sic_description for x in ("industrial", "manufacturing", "machinery", "transportation")):
+                sector = "Industrials"
+            elif any(x in sic_description for x in ("pharmaceutical", "medical", "health", "biotech")):
+                sector = "Healthcare"
+
+        _SEC_SIC_CACHE[ticker] = sector
+        return sector
+
+    except Exception:
+        _SEC_SIC_CACHE[ticker] = "Unknown"
+        return "Unknown"
+
+
 def sector_of(ticker: str) -> str:
-    return UNIVERSE_META.get(ticker.upper(), ("Unknown", "unknown"))[0]
+    ticker = ticker.upper()
+    known = UNIVERSE_META.get(ticker)
+    if known:
+        return known[0]
+    return _fetch_sec_sector(ticker)
 
 
 def size_of(ticker: str) -> str:
-    return UNIVERSE_META.get(ticker.upper(), ("Unknown", "unknown"))[1]
+    return UNIVERSE_META.get(ticker.upper(), ("Unclassified", "unknown"))[1]
 
 
 def universe_summary() -> dict:
