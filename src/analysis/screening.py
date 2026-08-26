@@ -13,6 +13,7 @@ from .financials import FinancialProfile, format_pct, format_x, format_money
 from .scoring import InvestmentScorecard
 from .red_flags import RedFlagReport
 from .valuation import ValuationSnapshot
+from .universe import sector_of
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +132,7 @@ class ScreenResult:
     n_fail: int
     n_na: int
     criteria: list[CriterionResult]
+    sector: str = "Unknown"
     investment_score: Optional[float] = None
     risk_score: Optional[float] = None
     financial_quality: Optional[float] = None
