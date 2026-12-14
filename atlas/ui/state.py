@@ -1,0 +1,140 @@
+"""Session state, caching and the persistent company context."""
+
+from __future__ import annotations
+
+import copy
+from typing import Optional
+
+import streamlit as st
+
+from ..config import SETTINGS
+from ..core import fmt
+from ..data.sec import DataUnavailable, get_sec_client
+from ..services.research import CompanyResearch, load_company
+from . import components as c
+
+DEMO_TICKER = "NKE"
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def search_index() -> list[tuple[str, str]]:
+    return [(r.ticker, r.name) for r in get_sec_client().ticker_table()]
+
+
+@st.cache_resource(ttl=3600, show_spinner=False, max_entries=24)
+def _load_cached(ticker: str, with_text: bool = True, with_mix: bool = True) -> CompanyResearch:
+    return load_company(ticker, with_market=SETTINGS.market_data_enabled, with_text=with_text, with_mix=with_mix)
+
+
+@st.cache_resource(ttl=3600, show_spinner=False, max_entries=200)
+def load_light(ticker: str) -> CompanyResearch:
+    """Statements + metrics + quote only (for watchlists and comparisons)."""
+    return load_company(ticker, with_market=SETTINGS.market_data_enabled, with_text=False, with_mix=False)
+
+
+def active_ticker() -> Optional[str]:
+    return st.session_state.get("ticker")
+
+
+def set_ticker(ticker: str) -> None:
+    if ticker and ticker != st.session_state.get("ticker"):
+        st.session_state["ticker"] = ticker
+        st.session_state.pop("manual_price", None)
+
+
+def get_research() -> Optional[CompanyResearch]:
+    t = active_ticker()
+    if not t:
+        return None
+    try:
+        with st.spinner(f"Loading {t} from SEC EDGAR…"):
+            base = _load_cached(t)
+    except DataUnavailable as exc:
+        st.session_state["load_error"] = str(exc)
+        return None
+    except Exception as exc:  # surface, don't crash the shell
+        st.session_state["load_error"] = f"Unexpected error loading {t}: {exc.__class__.__name__}: {exc}"
+        return None
+    st.session_state.pop("load_error", None)
+    r = copy.copy(base)  # shallow copy so a user-entered price never leaks into the shared cache
+    mp = st.session_state.get("manual_price")
+    if mp:
+        r = r.with_manual_price(float(mp))
+    return r
+
+
+def sidebar() -> None:
+    with st.sidebar:
+        c.html('<div class="at-eyebrow" style="margin-top:.2rem">Active company</div>')
+        try:
+            idx = search_index()
+            options = [f"{t} — {n}" for t, n in idx]
+            cur = active_ticker()
+            default = next((i for i, (t, _) in enumerate(idx) if t == cur), None)
+            choice = st.selectbox("Company", options, index=default, placeholder="Search ticker or company name",
+                                  label_visibility="collapsed")
+            if choice and choice.split(" — ")[0] != cur:
+                set_ticker(choice.split(" — ")[0])
+                st.rerun()
+        except DataUnavailable as exc:
+            st.caption(f"SEC search index unavailable: {exc}")
+            t = st.text_input("Ticker", value=active_ticker() or "", max_chars=10)
+            if t:
+                set_ticker(t.strip().upper())
+        if not active_ticker():
+            if st.button(f"Load demonstration company ({DEMO_TICKER})", use_container_width=True):
+                set_ticker(DEMO_TICKER)
+                st.rerun()
+
+
+def company_strip(r: CompanyResearch) -> None:
+    snap = r.market
+    price = (fmt.per_share(snap.price.value) + (" (user)" if snap.price.kind == "user" else "")) if snap.price else "—"
+    filing = r.latest_annual_filing
+    p = r.fundamentals.latest_period()
+    c.strip([
+        (r.ticker, r.name),
+        ("Sector", r.sector),
+        ("Exchange", ", ".join(r.profile.exchanges) or "—"),
+        ("Price", price),
+        ("Market cap", fmt.money(snap.market_cap.value) if snap.market_cap else "—"),
+        ("Latest FY", f"{p.label} · {p.end}" if p else "—"),
+        ("Annual report", f"{filing.form} · {filing.filing_date}" if filing else "—"),
+    ])
+    if not snap.price:
+        with st.expander("Market data unavailable — enter a share price to enable market-based analysis", expanded=False):
+            st.caption(r.quote_error or "No price available.")
+            col1, col2 = st.columns([1, 2])
+            v = col1.number_input("Share price (USD)", min_value=0.0, value=float(st.session_state.get("manual_price") or 0.0),
+                                  step=0.5, format="%.2f", key=f"mp_input_{r.ticker}")
+            col2.caption("A price you enter is labelled USER throughout ATLAS and in exported reports. "
+                         "It is used for market cap, EV, multiples and DCF upside.")
+            if col1.button("Apply price"):
+                st.session_state["manual_price"] = v if v > 0 else None
+                st.rerun()
+
+
+def financials_available(r: CompanyResearch) -> bool:
+    """Show why statement-based analysis is unavailable (e.g. IFRS filer) and return False; else True."""
+    if r.fundamentals.periods:
+        return True
+    msgs = [n.message for n in r.fundamentals.notes] or ["No annual XBRL financial data was found."]
+    c.callout(" ".join(msgs) + " The company profile and filing list remain available under Company Research.",
+              "warn", "Financial statements unavailable.")
+    return False
+
+
+def require_company(page_name: str) -> Optional[CompanyResearch]:
+    if not active_ticker():
+        c.page_header(page_name, "No company selected", "Search for a company in the sidebar, or load the "
+                                                        f"demonstration company ({DEMO_TICKER}).")
+        if st.button(f"Load {DEMO_TICKER} (NIKE, Inc.) — real SEC data", type="primary"):
+            set_ticker(DEMO_TICKER)
+            st.rerun()
+        return None
+    r = get_research()
+    if r is None:
+        c.page_header(page_name, active_ticker() or "", "")
+        c.callout(st.session_state.get("load_error", "Could not load company."), "neg", "Data unavailable.")
+        return None
+    return r

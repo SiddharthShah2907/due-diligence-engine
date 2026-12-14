@@ -1,0 +1,139 @@
+"""Reusable Streamlit components. All dynamic text is HTML-escaped before rendering."""
+
+from __future__ import annotations
+
+from html import escape
+from typing import Iterable, Optional, Sequence
+
+import streamlit as st
+
+from ..core import fmt
+from ..core.models import Fact, Fundamentals
+
+KIND_TAG = {"reported": "Reported", "calculated": "Calc", "market": "Market", "user": "User", "assumption": "Assumption"}
+
+
+def e(x) -> str:
+    return escape(str(x), quote=True)
+
+
+def html(markup: str) -> None:
+    st.markdown(markup, unsafe_allow_html=True)
+
+
+def tag(text: str, cls: str = "") -> str:
+    return f'<span class="at-tag {e(cls)}">{e(text)}</span>'
+
+
+def kind_tag(kind: str) -> str:
+    return tag(KIND_TAG.get(kind, kind), kind)
+
+
+def page_header(eyebrow: str, title: str, subtitle: str = "") -> None:
+    html(f'<div class="at-eyebrow">{e(eyebrow)}</div><div class="at-title">{e(title)}</div>'
+         + (f'<div class="at-sub">{e(subtitle)}</div>' if subtitle else ""))
+
+
+def section(title: str, right: str = "") -> None:
+    html(f'<div class="at-section"><span class="t">{e(title)}</span><span class="r">{e(right)}</span></div>')
+
+
+def callout(text: str, kind: str = "", bold: str = "") -> None:
+    b = f"<b>{e(bold)}</b> " if bold else ""
+    html(f'<div class="at-callout {e(kind)}">{b}{e(text)}</div>')
+
+
+def empty(text: str) -> None:
+    html(f'<div class="at-empty">{e(text)}</div>')
+
+
+def strip(items: Sequence[tuple[str, str]], big_first: bool = True) -> None:
+    cells = []
+    for i, (k, v) in enumerate(items):
+        cls = "v big" if (i == 0 and big_first) else "v"
+        cells.append(f'<div><div class="k">{e(k)}</div><div class="{cls}">{e(v)}</div></div>')
+    html(f'<div class="at-strip">{"".join(cells)}</div>')
+
+
+def kpi(label: str, value: str, sub: str = "", kind: Optional[str] = None, title: str = "") -> str:
+    t = kind_tag(kind) if kind else ""
+    return (f'<div class="at-kpi" title="{e(title)}"><div class="k"><span>{e(label)}</span>{t}</div>'
+            f'<div class="v">{e(value)}</div><div class="s">{e(sub)}</div></div>')
+
+
+def kpi_grid(cards: Iterable[str]) -> None:
+    html(f'<div class="at-grid">{"".join(cards)}</div>')
+
+
+def fact_kpi(label: str, fact: Optional[Fact], formatter=fmt.money, sub: str = "") -> str:
+    if fact is None:
+        return kpi(label, fmt.DASH, sub or "Not available in filings")
+    return kpi(label, formatter(fact.value), sub or (fact.period_end and f"Period ended {fact.period_end}") or fact.source,
+               kind=fact.kind, title=fact.citation())
+
+
+def statement_table(f: Fundamentals, rows: list[tuple[str, str, str]], n: int = 8, scale: float = 1e6,
+                    unit_label: str = "USD m") -> str:
+    """HTML statement table. rows = (item key, label, style) with style in {'', 'sub', 'total'}.
+
+    Hovering a number shows its exact provenance (filing, XBRL concept, accession) or formula.
+    Calculated values are shown in the accent colour and marked with †.
+    """
+    periods = f.periods[-n:]
+    head = "".join(f"<th>{e(p.label)}<br><span style='font-weight:400;letter-spacing:0'>{e(p.end)}</span></th>"
+                   for p in periods)
+    body = []
+    for key, label, style in rows:
+        series = f.items.get(key) or {}
+        if not any(p.end in series for p in periods):
+            continue
+        cells = []
+        for p in periods:
+            fact = series.get(p.end)
+            if fact is None:
+                cells.append('<td class="na" title="Not reported for this period">—</td>')
+                continue
+            v = fact.value
+            if fact.unit == "USD":
+                txt = f"{v / scale:,.0f}" if abs(v / scale) >= 10 else f"{v / scale:,.1f}"
+            elif fact.unit == "USD/shares":
+                txt = f"{v:,.2f}"
+            else:
+                txt = f"{v / 1e6:,.1f}"
+            if v < 0:
+                txt = f"({txt.lstrip('-')})"
+            cls = "calc" if fact.kind == "calculated" else ""
+            mark = "†" if fact.kind == "calculated" else ""
+            cells.append(f'<td class="{cls}" title="{e(fact.citation())}">{txt}{mark}</td>')
+        body.append(f'<tr class="{e(style)}"><td>{e(label)}</td>{"".join(cells)}</tr>')
+    if not body:
+        return '<div class="at-empty">No data for this statement.</div>'
+    return (f'<div class="at-wrap"><table class="at-table"><thead><tr><th>{e(unit_label)}</th>{head}</tr></thead>'
+            f'<tbody>{"".join(body)}</tbody></table></div>')
+
+
+def simple_table(header: list[str], rows: list[list[str]], classes: Optional[list[list[str]]] = None,
+                 titles: Optional[list[list[str]]] = None) -> str:
+    h = "".join(f"<th>{e(x)}</th>" for x in header)
+    trs = []
+    for i, r in enumerate(rows):
+        tds = []
+        for j, c in enumerate(r):
+            cls = classes[i][j] if classes and i < len(classes) and j < len(classes[i]) else ""
+            tt = titles[i][j] if titles and i < len(titles) and j < len(titles[i]) else ""
+            tds.append(f'<td class="{e(cls)}" title="{e(tt)}">{e(c)}</td>')
+        trs.append(f"<tr>{''.join(tds)}</tr>")
+    return f'<div class="at-wrap"><table class="at-table"><thead><tr>{h}</tr></thead><tbody>{"".join(trs)}</tbody></table></div>'
+
+
+def status_tag(status: str) -> str:
+    cls = {"Improving": "pos", "Deteriorating": "neg", "Stable": "neu", "Volatile": "assumption",
+           "Rising": "neu", "Falling": "neu"}.get(status, "neu")
+    return tag(status, cls)
+
+
+def provenance_legend() -> None:
+    html('<div class="at-small" style="margin:.2rem 0 .6rem 0">'
+         f'{kind_tag("reported")} as filed with the SEC &nbsp; {kind_tag("calculated")} ATLAS arithmetic on reported '
+         f'figures (†) &nbsp; {kind_tag("market")} third-party market data &nbsp; {kind_tag("user")} entered by you '
+         '&nbsp;·&nbsp; Hover any figure for its source filing or formula.</div>')

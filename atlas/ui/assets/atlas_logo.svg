@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="40" viewBox="0 0 220 40">
+  <g fill="none" stroke="#7C9CC9" stroke-width="1.6">
+    <path d="M4 34 L18 6 L32 34"/>
+    <path d="M10 24 H26" stroke="#C5CCD6"/>
+  </g>
+  <text x="42" y="26" font-family="Inter, Helvetica, Arial, sans-serif" font-size="17" font-weight="700"
+        letter-spacing="6" fill="#E4E9F0">ATLAS</text>
+  <text x="43" y="36" font-family="Inter, Helvetica, Arial, sans-serif" font-size="6.5" letter-spacing="2.2"
+        fill="#5E6B80">INVESTMENT RESEARCH</text>
+</svg>

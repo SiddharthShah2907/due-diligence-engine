@@ -1,62 +1,48 @@
-# Deployment guide (portfolio / research app)
+# Deploying ATLAS
 
-This is a **research demonstration**, not a production trading or compliance system.
+ATLAS is a research tool, not a production trading or compliance system.
 
-## Local launch
+## Local
 
 ```bash
-cd due_diligence_engine
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
-# Edit .env:
-#   EDGAR_IDENTITY=Your Name you@email.com
-#   OPENAI_API_KEY=           # optional
+cp .env.example .env        # set EDGAR_IDENTITY; API keys optional
 ./run_app.sh
 ```
 
-Or:
+`run_app.sh` loads `.env`, then runs `streamlit run atlas/ui/app.py`. The entry point puts the repository
+root on `sys.path` itself, so `streamlit run atlas/ui/app.py` also works from the repository root without
+setting `PYTHONPATH`.
 
-```bash
-export PYTHONPATH="$(pwd)"
-streamlit run src/app.py
-```
+## Streamlit Community Cloud (or similar hosts)
 
-## Environment variables
+1. Main file path: `atlas/ui/app.py`. Requirements: `requirements.txt` at the repository root.
+2. Add secrets in the host's secrets UI as **top-level keys** (Streamlit Cloud exposes them as environment
+   variables):
+   ```toml
+   EDGAR_IDENTITY = "Your Name you@example.com"
+   ANTHROPIC_API_KEY = "..."     # optional
+   ```
+3. `.streamlit/config.toml` (committed) sets the dark theme, keeps XSRF protection on and limits uploads to
+   10 MB. Don't disable CORS or XSRF protection.
+4. The disk cache (`data/cache`) and watchlist (`data/user`) live on the instance's filesystem. On hosts
+   with ephemeral disks the watchlist resets on restart. Point `ATLAS_USER_DIR` at persistent storage if
+   the host provides it.
 
-| Variable | Required | Purpose |
-|----------|----------|---------|
-| `EDGAR_IDENTITY` | Strongly recommended | SEC User-Agent (name + email) |
-| `OPENAI_API_KEY` | Optional | Qualitative extraction only |
+## Operational notes
 
-Never commit `.env` or API keys.
+* **SEC fair access**: requests are capped at 8/s (`ATLAS_SEC_MAX_RPS`) and must carry a real contact in
+  `EDGAR_IDENTITY`. First loads of a company take a few seconds; later loads come from the cache.
+* **Yahoo Finance** is unofficial and often rate-limits cloud IPs. If it fails, ATLAS shows market data as
+  unavailable and offers manual price entry. Set `ATLAS_MARKET_DATA=0` to skip it entirely.
+* **Outbound hosts needed**: `www.sec.gov`, `data.sec.gov`; optionally `query1.finance.yahoo.com`,
+  `query2.finance.yahoo.com`, `fc.yahoo.com`, `api.anthropic.com` / `api.openai.com`.
 
-## Streamlit Community Cloud (or similar)
+## Post-deploy checks
 
-1. Push the `due_diligence_engine` folder to a public GitHub repo (without secrets).
-2. Create a new app pointing at `src/app.py`.
-3. Set secrets in the host UI:
-   - `EDGAR_IDENTITY`
-   - `OPENAI_API_KEY` (optional)
-4. Ensure `requirements.txt` is at the app root the host installs from.
-5. Working directory / path: if the repo root is the engine folder, use `src/app.py`.
-
-**Notes for hosts**
-
-- Cold starts will be slow on first SEC fetches.
-- Opportunity Scanner should use a **small** universe size (≤15) on free tiers.
-- yfinance and EDGAR may rate-limit; the UI must show “unavailable”, not zeros.
-
-## Health checks after deploy
-
-- [ ] Home loads without traceback  
-- [ ] Company Research for `AAPL` or `NKE` completes  
-- [ ] Missing market data shows a warning, not $0 multiples  
-- [ ] No secrets in logs or client HTML  
-
-## What “deployed” does *not* mean
-
-- Not SOC2 / not investment advice  
-- Not real-time portfolio monitoring  
-- Not guaranteed uptime against SEC or Yahoo endpoints  
+- [ ] Overview loads; **Load demonstration company (NKE)** completes
+- [ ] Financial Analysis shows statements with hover citations
+- [ ] Without market data, multiples show "—" (never $0) and a manual price unlocks them
+- [ ] Research Reports → PDF downloads
+- [ ] No API keys appear in logs or page source
