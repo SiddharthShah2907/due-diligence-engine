@@ -166,7 +166,7 @@ def _portfolio_tab() -> None:
 
 def _screen_tab() -> None:
     c.callout("At each rebalance date ATLAS rebuilds every company's financial statements using only 10-K data "
-              "filed on or before that date, ranks the universe on the chosen metric and holds the top N equally "
+              "filed before that date (same-day filings are excluded), ranks the universe on the chosen metric and holds the top N equally "
               "weighted. The selection table below shows exactly what was known at each date.", bold="Point-in-time.")
     wl = Watchlist().tickers()
     col1, col2 = st.columns([1.4, 1], gap="large")

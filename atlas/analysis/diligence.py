@@ -103,7 +103,7 @@ def build_diligence(research, risks: RiskRegister, comps=None, use_llm: bool = F
             s.add(FACT, f"“{ev.text[:700]}”", ev.citation(), ev.filing.document_url if ev.filing else "")
     else:
         s.gaps.append("10-K business description unavailable" + (f": {research.filing_error}" if research.filing_error else "."))
-    gm, capex = research.metrics.latest("gross_margin"), research.metrics.latest("capex_intensity")
+    gm, capex = research.metrics.latest_strict("gross_margin"), research.metrics.latest_strict("capex_intensity")
     if gm is not None:
         model = ("high gross margin consistent with IP-, brand- or software-driven economics" if gm > 0.6 else
                  "mid-range gross margin typical of branded goods or differentiated products" if gm > 0.35 else

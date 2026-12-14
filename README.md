@@ -97,7 +97,7 @@ Nothing about NIKE is illustrative or invented. Things worth seeing in the demo:
   income-statement data with the same `fy`. ATLAS keys every fact on its period end date and accepts only
   annual forms with 300–400-day durations.
 * **Restatements and point-in-time data.** By default the latest filed value is used (reflecting
-  restatements). Backtests and the signal study rebuild statements using only facts filed on or before each
+  restatements). Backtests and the signal study rebuild statements using only facts filed strictly before each
   decision date (`as_of`), or as originally reported (`vintage="first"`), to avoid look-ahead bias.
 * **Total debt** is built from balance-sheet debt lines, excluding operating leases. Partial figures
   (short-term borrowings only) are refused rather than shown as total debt. "Nil debt" is inferred only

@@ -110,12 +110,12 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
             bull.append(t.commentary)
         if t.status == "Deteriorating" and k in ("operating_margin", "gross_margin", "roic", "fcf_margin", "revenue_growth", "net_debt_to_ebitda", "interest_coverage"):
             bear.append(t.commentary)
-    roic = mt.latest("roic")
+    roic = mt.latest_strict("roic")
     if roic is not None and roic > 0.15:
         bull.append(f"High return on invested capital ({fmt.pct(roic)}), consistent with competitive advantage.")
     elif roic is not None and roic < 0.08:
         bear.append(f"ROIC of {fmt.pct(roic)} is likely below the cost of capital.")
-    fcfm = mt.latest("fcf_margin")
+    fcfm = mt.latest_strict("fcf_margin")
     if fcfm is not None and fcfm > 0.15:
         bull.append(f"Strong cash generation: FCF margin {fmt.pct(fcfm)}.")
     mix = research.revenue_mix
@@ -146,7 +146,7 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
     es.paragraphs.append(
         f"{research.name} ({research.ticker}) reported revenue of {fmt.money(f.value('revenue'))} for {p.label}"
         + (f" ({fmt.pct(mt.latest_strict('revenue_growth'), signed=True)} YoY; 3-year CAGR {fmt.pct(rc3)})" if mt.latest_strict('revenue_growth') is not None else "")
-        + f", with an operating margin of {fmt.pct(mt.latest('operating_margin'))} and free cash flow of {fmt.money(f.value('fcf'))}."
+        + f", with an operating margin of {fmt.pct(mt.latest_strict('operating_margin'))} and free cash flow of {fmt.money(f.value('fcf'))}."
     )
     cnt = risks.counts()
     es.paragraphs.append(
@@ -235,6 +235,8 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
             + (f", {fmt.per_share(dcf_result.per_share)} per share" if dcf_result.per_share else "")
             + f". Terminal value is {dcf_result.tv_share_of_ev * 100:.0f}% of EV"
             + (f" (implied exit multiple {dcf_result.implied_exit_multiple:.1f}x EBITDA)." if dcf_result.implied_exit_multiple else "."))
+        for w in a.warnings:
+            val.paragraphs.append(f"Data gap: {w}")
         val.table = [["Assumption", "Value", "Basis"],
                      ["Revenue growth (yr 1 → yr N)", f"{fmt.pct(a.revenue_growth[0])} → {fmt.pct(a.revenue_growth[-1])}", a.rationale.get("revenue_growth", "User input")],
                      ["EBITDA margin", f"{fmt.pct(a.ebitda_margin[0])} → {fmt.pct(a.ebitda_margin[-1])}", a.rationale.get("ebitda_margin", "User input")],

@@ -7,6 +7,7 @@ whether it was *reported* in a filing or *calculated* by ATLAS, and where it cam
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from typing import Optional
 
 REPORTED = "reported"     # value taken verbatim from an SEC XBRL fact
@@ -14,6 +15,11 @@ CALCULATED = "calculated"  # arithmetic by ATLAS on reported facts (formula reco
 MARKET = "market"         # third-party market data (price, market cap)
 ASSUMPTION = "assumption"  # user/model assumption (DCF inputs etc.)
 USER = "user"             # value typed in by the user
+
+# Two annual periods are consecutive fiscal years when their end dates are 300–400 days apart
+# (the same tolerance used to recognise an annual duration; allows 52/53-week and transition years).
+CONSECUTIVE_MIN_DAYS = 300
+CONSECUTIVE_MAX_DAYS = 400
 
 
 @dataclass
@@ -102,9 +108,18 @@ class Fundamentals:
         return self.periods[-1] if self.periods else None
 
     def prior_period(self, period: FiscalPeriod) -> Optional[FiscalPeriod]:
+        """The immediately preceding fiscal year, or None when the previous period is not ~one year earlier
+        (a gap in the data or a fiscal year-end change). Year-on-year figures must never span two years."""
         for i, p in enumerate(self.periods):
             if p.end == period.end:
-                return self.periods[i - 1] if i > 0 else None
+                if i == 0:
+                    return None
+                q = self.periods[i - 1]
+                try:
+                    gap = (date.fromisoformat(p.end[:10]) - date.fromisoformat(q.end[:10])).days
+                except ValueError:
+                    return None
+                return q if CONSECUTIVE_MIN_DAYS <= gap <= CONSECUTIVE_MAX_DAYS else None
         return None
 
     def has(self, key: str) -> bool:

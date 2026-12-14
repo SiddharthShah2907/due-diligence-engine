@@ -299,7 +299,7 @@ def compute_metrics(f: Fundamentals) -> MetricTable:
     for m in METRICS:
         row: dict[str, Optional[float]] = {}
         for i, p in enumerate(f.periods):
-            q = f.periods[i - 1] if i > 0 else None
+            q = f.prior_period(p)
             try:
                 row[p.end] = m.calc(f, p, q)
             except Exception:
@@ -309,10 +309,16 @@ def compute_metrics(f: Fundamentals) -> MetricTable:
 
 
 def cagr(f: Fundamentals, key: str, years: int) -> Optional[float]:
-    """Compound annual growth over `years` using the latest period as the end point."""
-    if len(f.periods) <= years:
+    """Compound annual growth over `years` consecutive fiscal years ending at the latest period.
+
+    Returns None if any year in the chain is missing (gap or fiscal year-end change)."""
+    if not f.periods or years < 1:
         return None
-    end_p, start_p = f.periods[-1], f.periods[-1 - years]
+    end_p = start_p = f.periods[-1]
+    for _ in range(years):
+        start_p = f.prior_period(start_p)
+        if start_p is None:
+            return None
     a, b = f.value(key, start_p.end), f.value(key, end_p.end)
     if a is None or b is None or a <= 0 or b <= 0:
         return None

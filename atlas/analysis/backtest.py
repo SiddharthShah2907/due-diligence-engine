@@ -277,7 +277,10 @@ class ScreenSnapshot:
 
 def point_in_time_schedule(companyfacts: dict[str, dict], dates: list[pd.Timestamp], metric: str,
                            top_n: int, max_staleness_days: int = 550) -> tuple[dict[pd.Timestamp, dict[str, float]], list[ScreenSnapshot]]:
-    """At each date, rank tickers on `metric` using only filings filed on/before that date.
+    """At each date, rank tickers on `metric` using only filings filed strictly before that date.
+
+    A filing made on the decision day itself is excluded: EDGAR accepts filings until 22:00 ET, so a
+    same-day filing may post after the close at which the portfolio trades.
 
     A company's latest annual period must end within `max_staleness_days` of the date,
     otherwise it is excluded (stale or not yet public)."""
@@ -288,7 +291,8 @@ def point_in_time_schedule(companyfacts: dict[str, dict], dates: list[pd.Timesta
     schedule: dict[pd.Timestamp, dict[str, float]] = {}
     snaps: list[ScreenSnapshot] = []
     for d in dates:
-        as_of = pd.Timestamp(d).strftime("%Y-%m-%d")
+        day = pd.Timestamp(d).strftime("%Y-%m-%d")
+        as_of = (pd.Timestamp(d) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")   # known before day d
         vals: dict[str, Optional[float]] = {}
         filed: dict[str, Optional[str]] = {}
         for t, cf in companyfacts.items():
@@ -305,5 +309,5 @@ def point_in_time_schedule(companyfacts: dict[str, dict], dates: list[pd.Timesta
         chosen = ranked[:top_n]
         if chosen:
             schedule[pd.Timestamp(d)] = {t: 1.0 / len(chosen) for t in chosen}
-        snaps.append(ScreenSnapshot(date=as_of, selected=chosen, values=vals, filing_dates=filed))
+        snaps.append(ScreenSnapshot(date=day, selected=chosen, values=vals, filing_dates=filed))
     return schedule, snaps

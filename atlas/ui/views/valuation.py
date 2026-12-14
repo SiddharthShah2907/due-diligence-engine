@@ -97,7 +97,8 @@ def _dcf_tab(r) -> None:
         base_revenue=base.base_revenue, revenue_growth=fade(g1, gN, int(years)), ebitda_margin=fade(m1, mN, int(years)),
         da_pct_revenue=da, capex_pct_revenue=capex, nwc_pct_incremental_revenue=nwc, tax_rate=tax, wacc=wacc,
         terminal_growth=tg, net_debt=base.net_debt, minority_interest=base.minority_interest,
-        diluted_shares=base.diluted_shares, mid_year=mid, base_year_label=base.base_year_label, rationale=why)
+        diluted_shares=base.diluted_shares, mid_year=mid, base_year_label=base.base_year_label, rationale=why,
+        warnings=list(base.warnings))
     with right:
         try:
             res = run_dcf(assumptions)
@@ -105,6 +106,8 @@ def _dcf_tab(r) -> None:
             c.callout(str(exc), "neg", "Invalid assumptions.")
             return
         st.session_state[f"dcf_result_{t}"] = res
+        for w in assumptions.warnings:
+            c.callout(w, "warn", "Data gap.")
         price = r.market.price.value if r.market.price else None
         upside = (res.per_share / price - 1) if (price and res.per_share) else None
         c.section("Output", f"Base year {base.base_year_label}")

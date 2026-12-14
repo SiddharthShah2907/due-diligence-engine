@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Optional
 
-from ..core.metrics import effective_tax_rate, safe_div
+from ..core.metrics import cagr, effective_tax_rate, safe_div
 from ..core.models import Fundamentals
 
 
@@ -68,6 +68,7 @@ class DCFAssumptions:
     mid_year: bool = True
     base_year_label: str = ""
     rationale: dict[str, str] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)   # data gaps that can materially bias the output
 
     @property
     def years(self) -> int:
@@ -216,7 +217,8 @@ def default_wacc_inputs(f: Fundamentals, market_cap: Optional[float], beta: Opti
     else:
         why["tax_rate"] = "Assumption: 21% US federal statutory rate — effective rate not computable."
     ie, debt_now = f.value("interest_expense"), f.value("total_debt")
-    prev = f.periods[-2] if len(f.periods) >= 2 else None
+    latest = f.latest_period()
+    prev = f.prior_period(latest) if latest else None
     debt_prev = f.value("total_debt", prev.end) if prev else None
     avg_debt = ((debt_now or 0) + (debt_prev if debt_prev is not None else (debt_now or 0))) / 2
     if ie is not None and avg_debt > 0:
@@ -248,15 +250,14 @@ def default_assumptions(f: Fundamentals, wacc: float, years: int = 5, terminal_g
     if rev is None or rev <= 0:
         raise DCFError("Latest revenue is unavailable or non-positive; a revenue-driven DCF cannot be built.")
     why: dict[str, str] = {}
+    warnings: list[str] = []
     # Growth: 3-year CAGR (or latest YoY), bounded, fading linearly to terminal growth.
-    g1 = None
-    if len(f.periods) >= 4:
-        a, b = f.value("revenue", f.periods[-4].end), rev
-        if a and a > 0:
-            g1 = (b / a) ** (1 / 3) - 1
-            why["revenue_growth"] = "Derived: year-1 growth = 3-year historical revenue CAGR, fading linearly to the terminal rate."
-    if g1 is None and len(f.periods) >= 2:
-        a = f.value("revenue", f.periods[-2].end)
+    g1 = cagr(f, "revenue", 3)
+    if g1 is not None:
+        why["revenue_growth"] = "Derived: year-1 growth = 3-year historical revenue CAGR, fading linearly to the terminal rate."
+    else:
+        q = f.prior_period(p)
+        a = f.value("revenue", q.end) if q else None
         if a and a > 0:
             g1 = rev / a - 1
             why["revenue_growth"] = "Derived: year-1 growth = latest YoY revenue growth, fading linearly to the terminal rate."
@@ -297,6 +298,9 @@ def default_assumptions(f: Fundamentals, wacc: float, years: int = 5, terminal_g
         net_debt = -cash
         why["net_debt"] = ("Warning: total debt not identified in XBRL; net debt = −cash. Verify debt on the "
                            "balance sheet before relying on equity value.")
+        warnings.append("Total debt could not be identified in the filings, so net debt is set to −cash. Equity "
+                        "value and value per share are overstated by any debt the company has. Check the balance "
+                        "sheet before relying on them.")
     else:
         why["net_debt"] = "Reported/calculated: latest total debt − cash − short-term investments."
     shares = diluted_shares
@@ -326,5 +330,5 @@ def default_assumptions(f: Fundamentals, wacc: float, years: int = 5, terminal_g
         minority_interest=f.value("minority_interest") or 0.0,
         diluted_shares=shares or 0.0,
         base_year_label=f"{p.label} (ended {p.end})",
-        rationale=why,
+        rationale=why, warnings=warnings,
     )

@@ -101,9 +101,11 @@ def _metric_line(research, key: str) -> Optional[str]:
 
 
 def _growth(f: Fundamentals, key: str) -> Optional[float]:
-    if len(f.periods) < 2:
+    p = f.latest_period()
+    q = f.prior_period(p) if p else None
+    if q is None:
         return None
-    a, b = f.value(key, f.periods[-2].end), f.value(key, f.periods[-1].end)
+    a, b = f.value(key, q.end), f.value(key, p.end)
     if a is None or b is None or a <= 0:
         return None
     return b / a - 1
