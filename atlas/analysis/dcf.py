@@ -1,0 +1,330 @@
+"""Unlevered discounted cash flow model.
+
+    Revenueₜ   = Revenueₜ₋₁ × (1 + gₜ)
+    EBITDAₜ    = Revenueₜ × EBITDA marginₜ
+    EBITₜ      = EBITDAₜ − D&Aₜ                     (D&A = % of revenue)
+    NOPATₜ     = EBITₜ × (1 − tax rate)
+    UFCFₜ      = NOPATₜ + D&Aₜ − Capexₜ − ΔNWCₜ      (ΔNWC = % × ΔRevenue)
+    PV         = Σ UFCFₜ / (1 + WACC)^(t − 0.5 if mid-year else t)
+    TV (Gordon)= UFCF_N × (1 + g) / (WACC − g), discounted at N
+    EV         = PV(UFCF) + PV(TV)
+    Equity     = EV − Net debt − Non-controlling interest
+    Per share  = Equity / Diluted shares
+
+All inputs are explicit, labelled assumptions. Defaults are *derived from the company's
+own reported history* and are described as such — they are not management guidance.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import Optional
+
+from ..core.metrics import effective_tax_rate, safe_div
+from ..core.models import Fundamentals
+
+
+class DCFError(ValueError):
+    pass
+
+
+@dataclass
+class WACCInputs:
+    risk_free: float = 0.0425
+    equity_risk_premium: float = 0.050
+    beta: float = 1.0
+    pre_tax_cost_of_debt: float = 0.050
+    tax_rate: float = 0.21
+    equity_weight: float = 0.85     # E / (D + E)
+
+    @property
+    def cost_of_equity(self) -> float:
+        return self.risk_free + self.beta * self.equity_risk_premium
+
+    @property
+    def after_tax_cost_of_debt(self) -> float:
+        return self.pre_tax_cost_of_debt * (1 - self.tax_rate)
+
+    @property
+    def wacc(self) -> float:
+        w = min(max(self.equity_weight, 0.0), 1.0)
+        return w * self.cost_of_equity + (1 - w) * self.after_tax_cost_of_debt
+
+
+@dataclass
+class DCFAssumptions:
+    base_revenue: float
+    revenue_growth: list[float]
+    ebitda_margin: list[float]
+    da_pct_revenue: float
+    capex_pct_revenue: float
+    nwc_pct_incremental_revenue: float
+    tax_rate: float
+    wacc: float
+    terminal_growth: float
+    net_debt: float
+    minority_interest: float = 0.0
+    diluted_shares: float = 0.0
+    mid_year: bool = True
+    base_year_label: str = ""
+    rationale: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def years(self) -> int:
+        return len(self.revenue_growth)
+
+    def validate(self) -> None:
+        if self.base_revenue <= 0:
+            raise DCFError("Base-year revenue must be positive.")
+        if self.years < 1 or self.years > 15:
+            raise DCFError("Projection horizon must be 1–15 years.")
+        if len(self.ebitda_margin) != self.years:
+            raise DCFError("EBITDA margin path must have one value per projection year.")
+        if self.wacc <= 0 or self.wacc > 0.30:
+            raise DCFError("Discount rate must be between 0% and 30%.")
+        if self.terminal_growth >= self.wacc - 0.005:
+            raise DCFError("Terminal growth must be at least 0.5pp below the discount rate "
+                           "(Gordon growth is undefined when g ≥ WACC).")
+        if self.terminal_growth > 0.05:
+            raise DCFError("Terminal growth above 5% implies the firm eventually outgrows the economy.")
+        if not (0 <= self.tax_rate <= 0.5):
+            raise DCFError("Tax rate must be between 0% and 50%.")
+        for g in self.revenue_growth:
+            if g <= -0.9 or g > 2.0:
+                raise DCFError("Revenue growth assumptions must be between −90% and +200%.")
+        for m in self.ebitda_margin:
+            if m < -1.0 or m > 0.9:
+                raise DCFError("EBITDA margin assumptions must be between −100% and 90%.")
+
+
+@dataclass
+class DCFYear:
+    year: int
+    revenue: float
+    growth: float
+    ebitda: float
+    margin: float
+    da: float
+    ebit: float
+    taxes: float
+    nopat: float
+    capex: float
+    delta_nwc: float
+    ufcf: float
+    discount_factor: float
+    pv_ufcf: float
+
+
+@dataclass
+class DCFResult:
+    years: list[DCFYear]
+    sum_pv_ufcf: float
+    terminal_value: float
+    pv_terminal_value: float
+    enterprise_value: float
+    equity_value: float
+    per_share: Optional[float]
+    tv_share_of_ev: float
+    implied_exit_multiple: Optional[float]
+    assumptions: DCFAssumptions
+
+
+def run_dcf(a: DCFAssumptions) -> DCFResult:
+    a.validate()
+    rows: list[DCFYear] = []
+    prev_rev = a.base_revenue
+    for i in range(a.years):
+        t = i + 1
+        g = a.revenue_growth[i]
+        rev = prev_rev * (1 + g)
+        margin = a.ebitda_margin[i]
+        ebitda = rev * margin
+        da = rev * a.da_pct_revenue
+        ebit = ebitda - da
+        taxes = max(ebit, 0.0) * a.tax_rate  # no tax credit on operating losses (conservative)
+        nopat = ebit - taxes
+        capex = rev * a.capex_pct_revenue
+        dnwc = (rev - prev_rev) * a.nwc_pct_incremental_revenue
+        ufcf = nopat + da - capex - dnwc
+        exponent = t - 0.5 if a.mid_year else t
+        df = 1.0 / (1 + a.wacc) ** exponent
+        rows.append(DCFYear(t, rev, g, ebitda, margin, da, ebit, taxes, nopat, capex, dnwc, ufcf, df, ufcf * df))
+        prev_rev = rev
+    last = rows[-1]
+    tv = last.ufcf * (1 + a.terminal_growth) / (a.wacc - a.terminal_growth)
+    pv_tv = tv / (1 + a.wacc) ** a.years
+    sum_pv = sum(r.pv_ufcf for r in rows)
+    ev = sum_pv + pv_tv
+    equity = ev - a.net_debt - a.minority_interest
+    per_share = equity / a.diluted_shares if a.diluted_shares > 0 else None
+    return DCFResult(
+        years=rows, sum_pv_ufcf=sum_pv, terminal_value=tv, pv_terminal_value=pv_tv,
+        enterprise_value=ev, equity_value=equity, per_share=per_share,
+        tv_share_of_ev=(pv_tv / ev) if ev else 0.0,
+        implied_exit_multiple=safe_div(tv, last.ebitda) if last.ebitda > 0 else None,
+        assumptions=a,
+    )
+
+
+def sensitivity(a: DCFAssumptions, waccs: list[float], growths: list[float],
+                output: str = "per_share") -> list[list[Optional[float]]]:
+    """Grid of outputs (rows = WACC, cols = terminal growth). Invalid combos are None."""
+    grid: list[list[Optional[float]]] = []
+    for w in waccs:
+        row: list[Optional[float]] = []
+        for g in growths:
+            try:
+                r = run_dcf(replace(a, wacc=w, terminal_growth=g))
+                row.append(getattr(r, output))
+            except DCFError:
+                row.append(None)
+        grid.append(row)
+    return grid
+
+
+def fade(start: float, end: float, n: int) -> list[float]:
+    if n == 1:
+        return [start]
+    return [start + (end - start) * i / (n - 1) for i in range(n)]
+
+
+def _avg_ratio(f: Fundamentals, num: str, den: str, years: int = 3, absolute: bool = False) -> Optional[float]:
+    vals = []
+    for p in f.periods[-years:]:
+        n, d = f.value(num, p.end), f.value(den, p.end)
+        if n is None or d is None or d == 0:
+            continue
+        vals.append((abs(n) if absolute else n) / d)
+    return sum(vals) / len(vals) if vals else None
+
+
+def default_wacc_inputs(f: Fundamentals, market_cap: Optional[float], beta: Optional[float]) -> tuple[WACCInputs, dict[str, str]]:
+    why: dict[str, str] = {}
+    w = WACCInputs()
+    why["risk_free"] = "Assumption: approximate long-run US 10-year Treasury yield. Update to the current yield."
+    why["equity_risk_premium"] = "Assumption: 5.0% mature-market equity risk premium (common practitioner range 4–6%)."
+    if beta is not None and 0.2 <= beta <= 3.0:
+        w.beta = beta
+        why["beta"] = "Market data: vendor-reported beta (historical regression vs. index)."
+    else:
+        why["beta"] = "Assumption: beta of 1.0 (market average) — no vendor beta available."
+    taxes = [effective_tax_rate(f, p) for p in f.periods[-3:]]
+    taxes = [t for t in taxes if t is not None]
+    if taxes:
+        w.tax_rate = min(max(sum(taxes) / len(taxes), 0.10), 0.30)
+        why["tax_rate"] = "Derived: 3-year average effective tax rate from reported tax and pre-tax income (bounded 10–30%)."
+    else:
+        why["tax_rate"] = "Assumption: 21% US federal statutory rate — effective rate not computable."
+    ie, debt_now = f.value("interest_expense"), f.value("total_debt")
+    prev = f.periods[-2] if len(f.periods) >= 2 else None
+    debt_prev = f.value("total_debt", prev.end) if prev else None
+    avg_debt = ((debt_now or 0) + (debt_prev if debt_prev is not None else (debt_now or 0))) / 2
+    if ie is not None and avg_debt > 0:
+        w.pre_tax_cost_of_debt = min(max(abs(ie) / avg_debt, 0.02), 0.12)
+        why["pre_tax_cost_of_debt"] = "Derived: interest expense / average total debt (bounded 2–12%)."
+    else:
+        why["pre_tax_cost_of_debt"] = "Assumption: 5.0% pre-tax cost of debt — interest expense or debt not tagged."
+    debt = debt_now or 0.0
+    if market_cap and market_cap > 0:
+        w.equity_weight = market_cap / (market_cap + debt)
+        why["equity_weight"] = "Derived: market capitalisation / (market cap + total debt)."
+    else:
+        eq = f.value("equity")
+        if eq and eq > 0:
+            w.equity_weight = eq / (eq + debt)
+            why["equity_weight"] = "Fallback: book equity / (book equity + debt) — no market value available."
+        else:
+            why["equity_weight"] = "Assumption: 85% equity weight — neither market nor positive book equity available."
+    return w, why
+
+
+def default_assumptions(f: Fundamentals, wacc: float, years: int = 5, terminal_growth: float = 0.025,
+                        diluted_shares: Optional[float] = None) -> DCFAssumptions:
+    """Historical-anchor defaults. Raises DCFError when the model is inappropriate."""
+    p = f.latest_period()
+    if p is None:
+        raise DCFError("No annual financial history available.")
+    rev = f.value("revenue")
+    if rev is None or rev <= 0:
+        raise DCFError("Latest revenue is unavailable or non-positive; a revenue-driven DCF cannot be built.")
+    why: dict[str, str] = {}
+    # Growth: 3-year CAGR (or latest YoY), bounded, fading linearly to terminal growth.
+    g1 = None
+    if len(f.periods) >= 4:
+        a, b = f.value("revenue", f.periods[-4].end), rev
+        if a and a > 0:
+            g1 = (b / a) ** (1 / 3) - 1
+            why["revenue_growth"] = "Derived: year-1 growth = 3-year historical revenue CAGR, fading linearly to the terminal rate."
+    if g1 is None and len(f.periods) >= 2:
+        a = f.value("revenue", f.periods[-2].end)
+        if a and a > 0:
+            g1 = rev / a - 1
+            why["revenue_growth"] = "Derived: year-1 growth = latest YoY revenue growth, fading linearly to the terminal rate."
+    if g1 is None:
+        g1 = terminal_growth
+        why["revenue_growth"] = "Assumption: no growth history — growth set to the terminal rate."
+    g1 = min(max(g1, -0.05), 0.25)
+    margin = _avg_ratio(f, "ebitda", "revenue")
+    if margin is None:
+        raise DCFError("EBITDA history unavailable (operating income or D&A not tagged); "
+                       "an EBITDA-margin-driven DCF cannot be anchored to reported data.")
+    why["ebitda_margin"] = "Derived: 3-year average EBITDA margin held constant."
+    da = _avg_ratio(f, "d_and_a", "revenue", absolute=True) or 0.0
+    why["da_pct_revenue"] = "Derived: 3-year average D&A / revenue."
+    capex = _avg_ratio(f, "capex", "revenue", absolute=True)
+    if capex is None:
+        capex = da
+        why["capex_pct_revenue"] = "Assumption: capex set equal to D&A (maintenance level) — capex not tagged."
+    else:
+        why["capex_pct_revenue"] = "Derived: 3-year average capex / revenue."
+    ar, inv, ap = f.value("receivables"), f.value("inventory"), f.value("payables")
+    if ar is not None or inv is not None:
+        nwc = ((ar or 0) + (inv or 0) - (ap or 0)) / rev
+        nwc = min(max(nwc, -0.3), 0.5)
+        why["nwc_pct_incremental_revenue"] = ("Derived: latest operating working capital (receivables + inventory − "
+                                              "payables) / revenue, applied to incremental revenue.")
+    else:
+        nwc = 0.0
+        why["nwc_pct_incremental_revenue"] = "Assumption: 0% — receivables/inventory not tagged."
+    taxes = [effective_tax_rate(f, q) for q in f.periods[-3:]]
+    taxes = [t for t in taxes if t is not None]
+    tax = min(max(sum(taxes) / len(taxes), 0.10), 0.30) if taxes else 0.21
+    why["tax_rate"] = ("Derived: 3-year average effective tax rate (bounded 10–30%)." if taxes
+                       else "Assumption: 21% US statutory rate.")
+    net_debt = f.value("net_debt")
+    if net_debt is None:
+        cash = (f.value("cash") or 0) + (f.value("st_investments") or 0)
+        net_debt = -cash
+        why["net_debt"] = ("Warning: total debt not identified in XBRL; net debt = −cash. Verify debt on the "
+                           "balance sheet before relying on equity value.")
+    else:
+        why["net_debt"] = "Reported/calculated: latest total debt − cash − short-term investments."
+    shares = diluted_shares
+    if shares is None:
+        if f.shares_outstanding is not None:
+            shares = f.shares_outstanding.value
+            why["diluted_shares"] = "Reported: latest cover-page shares outstanding (basic; excludes dilution)."
+        elif f.value("diluted_shares") is not None:
+            shares = f.value("diluted_shares")
+            why["diluted_shares"] = "Reported: latest diluted weighted-average shares."
+        else:
+            shares = 0.0
+            why["diluted_shares"] = "Unavailable: per-share value cannot be computed."
+    why["wacc"] = "See discount-rate build (CAPM cost of equity, after-tax cost of debt, capital weights)."
+    why["terminal_growth"] = "Assumption: long-run nominal growth near inflation + modest real growth."
+    return DCFAssumptions(
+        base_revenue=rev,
+        revenue_growth=fade(g1, terminal_growth, years),
+        ebitda_margin=[margin] * years,
+        da_pct_revenue=da,
+        capex_pct_revenue=capex,
+        nwc_pct_incremental_revenue=nwc,
+        tax_rate=tax,
+        wacc=wacc,
+        terminal_growth=terminal_growth,
+        net_debt=net_debt,
+        minority_interest=f.value("minority_interest") or 0.0,
+        diluted_shares=shares or 0.0,
+        base_year_label=f"{p.label} (ended {p.end})",
+        rationale=why,
+    )

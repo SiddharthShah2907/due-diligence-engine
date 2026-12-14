@@ -1,12 +1,15 @@
-edgartools>=5.0
-streamlit>=1.30
-openai>=1.0
-pandas>=2.0
-numpy>=1.24
+# ATLAS runtime
+streamlit>=1.40          # st.navigation / st.Page / st.logo
+pandas>=2.1
+numpy>=1.26
+plotly>=5.20
+requests>=2.31           # SEC EDGAR + optional LLM HTTP APIs
+beautifulsoup4>=4.12     # 10-K text extraction
+lxml>=5.0                # XBRL instance / label linkbase parsing
 python-dotenv>=1.0
-openpyxl>=3.1
-yfinance>=0.2.40
+yfinance>=0.2.40         # optional market data (set ATLAS_MARKET_DATA=0 to disable)
+matplotlib>=3.8          # PDF report charts
+reportlab>=4.0           # PDF report export
+
+# Development
 pytest>=7.0
-rich>=13.0
-tabulate>=0.9
-pydantic>=2.0

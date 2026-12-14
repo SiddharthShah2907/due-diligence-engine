@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Launch ATLAS. Loads .env if present (EDGAR_IDENTITY, optional API keys).
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ -f .env ]; then
@@ -8,4 +9,4 @@ if [ -f .env ]; then
   set +a
 fi
 export PYTHONPATH="${PYTHONPATH:-}:$(pwd)"
-exec streamlit run src/app.py --server.headless true
+exec streamlit run atlas/ui/app.py "$@"
