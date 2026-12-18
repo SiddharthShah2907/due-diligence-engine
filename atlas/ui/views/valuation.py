@@ -5,8 +5,9 @@ from __future__ import annotations
 import streamlit as st
 
 from ...analysis.comps import COMP_METRICS, build_comps, find_peers
-from ...analysis.dcf import (DCFAssumptions, DCFError, WACCInputs, default_assumptions, default_wacc_inputs, fade,
-                             run_dcf, sensitivity)
+from ...analysis.dcf import (SCENARIO_SHIFTS, DCFAssumptions, DCFError, WACCInputs, default_assumptions,
+                             default_wacc_inputs, fade, implied_growth, probability_weighted, run_dcf, scenarios,
+                             sensitivity)
 from ...analysis.market_snapshot import MULTIPLE_LABELS
 from ...config import SETTINGS
 from ...core import fmt
@@ -51,6 +52,57 @@ def _beta_panel(est, pairs, msg: str, vendor_beta) -> None:
         st.caption(f"Monthly total returns from Yahoo Finance adjusted closes, regressed on {est.benchmark}. "
                    "Blume adjustment = 0.67 × raw + 0.33 (betas tend to revert towards 1). A low R² means the market "
                    "explains little of this stock's movement, so treat the estimate as rough.")
+
+
+def _implied_and_scenarios(a: DCFAssumptions, res, price, pfx: str) -> None:
+    left, right = st.columns([1, 1.7], gap="large")
+    with left:
+        c.section("What the price implies", "Reverse DCF")
+        if res.per_share is None:
+            c.empty("Needs a diluted share count.")
+        else:
+            ig = implied_growth(a, price)
+            if not ig.solvable:
+                c.callout(ig.note, "warn")
+            else:
+                c.kpi_grid([
+                    c.kpi("Implied year-1 growth", fmt.pct(ig.growth_path[0], signed=True),
+                          f"Your input {fmt.pct(a.revenue_growth[0], signed=True)}", "calculated"),
+                    c.kpi(f"Implied {a.years}-yr revenue CAGR", fmt.pct(ig.cagr, signed=True),
+                          f"Shift {ig.shift * 100:+.1f}pp to every year", "calculated"),
+                ])
+                gap = "above" if ig.shift > 0 else "below"
+                st.caption(f"At {fmt.per_share(price)}, the market price is consistent with revenue growth "
+                           f"{abs(ig.shift) * 100:.1f}pp {gap} your path in every projected year, with margins, "
+                           "reinvestment, WACC and terminal growth unchanged. It is one way to read the price, not "
+                           "the market's forecast.")
+    with right:
+        c.section("Scenarios", "Bear · Base · Bull")
+        sc = scenarios(a)
+        cols = st.columns(3)
+        weights = []
+        for col, s_, d in zip(cols, sc, (25, 50, 25)):
+            weights.append(col.number_input(f"{s_.name} weight (%)", 0, 100, d, step=5, key=f"{pfx}w_{s_.name}"))
+        rows, classes = [], []
+        for s_ in sc:
+            v = s_.result.per_share if s_.result else None
+            up = (v / price - 1) if (v is not None and price) else None
+            rows.append([s_.name, s_.description, fmt.per_share(v) if s_.result else s_.error[:60],
+                         fmt.pct(up, signed=True) if up is not None else "—"])
+            classes.append(["", "wrap", "", "pos" if up and up > 0 else ("neg" if up and up < 0 else "")])
+        wv = probability_weighted(sc, [float(w) for w in weights])
+        if wv is not None:
+            up = (wv / price - 1) if price else None
+            rows.append(["Weighted", " / ".join(f"{w}%" for w in weights), fmt.per_share(wv),
+                         fmt.pct(up, signed=True) if up is not None else "—"])
+            classes.append(["", "na", "", "pos" if up and up > 0 else ("neg" if up and up < 0 else "")])
+        c.html(c.simple_table(["Case", "Changes vs base", "Value", "vs price"], rows, classes))
+        vals = {s_.name: s_.result.per_share for s_ in sc if s_.result and s_.result.per_share is not None}
+        if len(vals) == 3:
+            st.plotly_chart(charts.scenario_range(vals, price, wv), config=charts.CFG, use_container_width=True)
+        st.caption(f"Shifts apply to every projected year: growth ±{SCENARIO_SHIFTS['growth'] * 100:.0f}pp, EBITDA "
+                   f"margin ±{SCENARIO_SHIFTS['margin'] * 100:.0f}pp, WACC ∓{SCENARIO_SHIFTS['wacc'] * 100:.1f}pp. "
+                   "The weights are your judgement, not probabilities ATLAS has estimated.")
 
 
 def _dcf_tab(r) -> None:
@@ -189,6 +241,7 @@ def _dcf_tab(r) -> None:
                     -assumptions.minority_interest, res.equity_value]
             st.plotly_chart(charts.waterfall(labels, vals, ["relative", "relative", "total", "relative", "relative", "total"],
                                              title="Enterprise-to-equity bridge"), config=charts.CFG, use_container_width=True)
+        _implied_and_scenarios(assumptions, res, price, pfx)
         with st.expander("Assumption basis"):
             rows = [[k.replace("_", " ").capitalize(), v] for k, v in {**why, **{f"WACC: {k}": v for k, v in w_why.items()}}.items()]
             c.html(c.simple_table(["Input", "Basis"], rows, classes=[["", "wrap"]] * len(rows)))

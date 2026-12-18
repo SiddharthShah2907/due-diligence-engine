@@ -124,3 +124,30 @@ def beta_scatter(pairs, est, height: int = 260) -> go.Figure:
     fig.update_layout(xaxis_title=f"{est.benchmark} monthly return", yaxis_title="Stock monthly return",
                       xaxis_ticksuffix="%", yaxis_ticksuffix="%", margin=dict(t=16))
     return fig
+
+
+def scenario_range(values: dict[str, float], price: Optional[float], weighted: Optional[float],
+                   height: int = 150) -> go.Figure:
+    """Bear–bull range on one axis, with base, weighted value and current price marked."""
+    fig = _base(height)
+    lo, hi = values["Bear"], values["Bull"]
+    fig.add_scatter(x=[lo, hi], y=[0, 0], mode="lines", line=dict(color=T.BORDER_STRONG, width=10),
+                    hoverinfo="skip", showlegend=False)
+    colors = {"Bear": T.NEG, "Base": T.ACCENT, "Bull": T.POS}
+    for name, v in values.items():
+        fig.add_scatter(x=[v], y=[0], mode="markers+text", text=[f"{name}<br>${v:,.2f}"], textposition="top center",
+                        marker=dict(size=13, color=colors[name], line=dict(color=T.BG, width=2)),
+                        textfont=dict(size=11, color=T.MUTED), hovertemplate=f"{name}: $%{{x:,.2f}}<extra></extra>",
+                        showlegend=False)
+    if weighted is not None:
+        fig.add_scatter(x=[weighted], y=[0], mode="markers", marker=dict(symbol="diamond", size=11, color=T.TEXT),
+                        hovertemplate="Weighted: $%{x:,.2f}<extra></extra>", showlegend=False)
+    if price:
+        fig.add_vline(x=price, line=dict(color=T.WARN, width=1.5, dash="dot"))
+        fig.add_annotation(x=price, y=-0.9, text=f"Price ${price:,.2f}", showarrow=False, xanchor="left", xshift=4,
+                           font=dict(size=11, color=T.WARN), yanchor="top")
+    xs = [lo, hi] + ([price] if price else [])
+    pad = (max(xs) - min(xs)) * 0.12 or 1
+    fig.update_layout(xaxis=dict(range=[min(xs) - pad, max(xs) + pad], tickprefix="$", showgrid=False),
+                      yaxis=dict(visible=False, range=[-1.4, 1.6]), margin=dict(t=8, b=24, l=8, r=8))
+    return fig

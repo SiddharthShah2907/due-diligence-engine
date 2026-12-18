@@ -186,6 +186,108 @@ def sensitivity(a: DCFAssumptions, waccs: list[float], growths: list[float],
     return grid
 
 
+@dataclass
+class ImpliedGrowth:
+    solvable: bool
+    shift: float = 0.0                       # percentage points added to every projected year's growth
+    growth_path: list[float] = field(default_factory=list)
+    cagr: Optional[float] = None             # implied revenue CAGR over the projection
+    note: str = ""
+
+
+IMPLIED_G1_MIN, IMPLIED_G1_MAX = -0.30, 0.60
+
+
+def implied_growth(a: DCFAssumptions, price: Optional[float]) -> ImpliedGrowth:
+    """Reverse DCF: the parallel shift to the revenue-growth path at which value per share equals ``price``.
+
+    Every other assumption (margins, reinvestment, WACC, terminal growth) is held fixed. The search is
+    bounded so year-1 growth stays between −30% and +60%; outside that the price is "not solvable".
+    """
+    if not price or price <= 0:
+        return ImpliedGrowth(False, note="No share price, so there is nothing to solve for.")
+    if a.diluted_shares <= 0:
+        return ImpliedGrowth(False, note="No diluted share count, so value per share is unavailable.")
+    g1 = a.revenue_growth[0]
+
+    def value(shift: float) -> float:
+        return run_dcf(replace(a, revenue_growth=[g + shift for g in a.revenue_growth])).per_share
+
+    lo_s, hi_s = IMPLIED_G1_MIN - g1, IMPLIED_G1_MAX - g1
+    steps = 90
+    grid = [lo_s + (hi_s - lo_s) * i / steps for i in range(steps + 1)]
+    vals: list[Optional[float]] = []
+    for x in grid:
+        try:
+            vals.append(value(x))
+        except DCFError:
+            vals.append(None)
+    ok = [v for v in vals if v is not None]
+    if not ok:
+        return ImpliedGrowth(False, note="Not solvable: the assumptions are invalid across the growth range.")
+    # Every grid interval where value crosses the price; prefer the one nearest the user's own path (shift 0).
+    brackets = [(grid[i], grid[i + 1]) for i in range(steps)
+                if vals[i] is not None and vals[i + 1] is not None and (vals[i] - price) * (vals[i + 1] - price) <= 0]
+    if not brackets:
+        side = "above" if price > max(ok) else "below"
+        return ImpliedGrowth(False, note=f"The price is {side} every value this model produces for year-1 growth "
+                                         f"between {IMPLIED_G1_MIN:.0%} and +{IMPLIED_G1_MAX:.0%} (other assumptions "
+                                         "unchanged), so the price is not explained by growth alone.")
+    lo, hi = min(brackets, key=lambda b: min(abs(b[0]), abs(b[1])))
+    rising = value(hi) >= value(lo)
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        if (value(mid) < price) == rising:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-9:
+            break
+    shift = (lo + hi) / 2
+    path = [g + shift for g in a.revenue_growth]
+    growth_factor = 1.0
+    for g in path:
+        growth_factor *= 1 + g
+    return ImpliedGrowth(True, shift=shift, growth_path=path, cagr=growth_factor ** (1 / len(path)) - 1)
+
+
+@dataclass
+class Scenario:
+    name: str
+    description: str
+    result: Optional[DCFResult]
+    error: str = ""
+
+
+SCENARIO_SHIFTS = {"growth": 0.03, "margin": 0.02, "wacc": 0.005}
+
+
+def scenarios(a: DCFAssumptions, growth_pp: float = SCENARIO_SHIFTS["growth"],
+              margin_pp: float = SCENARIO_SHIFTS["margin"], wacc_pp: float = SCENARIO_SHIFTS["wacc"]) -> list[Scenario]:
+    """Bear / Base / Bull: growth ∓3pp every year, EBITDA margin ∓2pp every year, WACC ±0.5pp."""
+    out: list[Scenario] = []
+    for name, k in (("Bear", -1), ("Base", 0), ("Bull", 1)):
+        b = replace(a, revenue_growth=[g + k * growth_pp for g in a.revenue_growth],
+                    ebitda_margin=[m + k * margin_pp for m in a.ebitda_margin], wacc=a.wacc - k * wacc_pp)
+        desc = ("As entered" if k == 0 else
+                (f"Growth {k * growth_pp * 100:+.0f}pp · margin {k * margin_pp * 100:+.0f}pp · "
+                 f"WACC {-k * wacc_pp * 100:+.1f}pp").replace("-", "−"))
+        try:
+            out.append(Scenario(name, desc, run_dcf(b)))
+        except DCFError as exc:
+            out.append(Scenario(name, desc, None, str(exc)))
+    return out
+
+
+def probability_weighted(sc: list[Scenario], weights: list[float]) -> Optional[float]:
+    pairs = [(w, s.result.per_share) for s, w in zip(sc, weights)
+             if w > 0 and s.result is not None and s.result.per_share is not None]
+    total = sum(w for w, _ in pairs)
+    if total <= 0 or len(pairs) != sum(1 for w in weights if w > 0):
+        return None
+    return sum(w * v for w, v in pairs) / total
+
+
 def fade(start: float, end: float, n: int) -> list[float]:
     if n == 1:
         return [start]

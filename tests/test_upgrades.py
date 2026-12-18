@@ -196,3 +196,81 @@ def test_report_includes_financial_strength_scores():
     assert "Piotroski F-score 9 / 9" in text
     assert "Altman" in text
     assert any(row[0] == "Positive return on assets" for row in sec.table[1:])
+
+
+# --- Upgrade 4: reverse DCF and scenarios ------------------------------------------------------
+from dataclasses import replace as _replace  # noqa: E402
+
+from atlas.analysis.dcf import (default_assumptions, implied_growth, probability_weighted, run_dcf,  # noqa: E402
+                                scenarios)
+
+
+def _base_assumptions(simple_company):
+    f = build_fundamentals(simple_company)
+    a = default_assumptions(f, wacc=0.09)
+    return _replace(a, diluted_shares=100.0)
+
+
+def test_implied_growth_reproduces_the_price(simple_company):
+    a = _base_assumptions(simple_company)
+    target = run_dcf(_replace(a, revenue_growth=[g + 0.02 for g in a.revenue_growth])).per_share
+    ig = implied_growth(a, target)
+    assert ig.solvable
+    assert ig.shift == pytest.approx(0.02, abs=1e-4)
+    assert run_dcf(_replace(a, revenue_growth=ig.growth_path)).per_share == pytest.approx(target, abs=0.01)
+    assert ig.growth_path[0] == pytest.approx(a.revenue_growth[0] + ig.shift)
+
+
+def test_implied_growth_rises_with_price_and_reports_out_of_range(simple_company):
+    a = _base_assumptions(simple_company)
+    v = run_dcf(a).per_share
+    lo, hi = implied_growth(a, v * 0.8), implied_growth(a, v * 1.2)
+    assert lo.solvable and hi.solvable and lo.shift < 0 < hi.shift
+    big = implied_growth(a, v * 1000)
+    assert not big.solvable and "above" in big.note
+    tiny = implied_growth(a, 0.0001)
+    assert not tiny.solvable and "below" in tiny.note
+
+
+def test_implied_growth_requires_shares_and_price(simple_company):
+    a = _replace(_base_assumptions(simple_company), diluted_shares=0.0)
+    assert not implied_growth(a, 10.0).solvable
+    assert not implied_growth(_base_assumptions(simple_company), None).solvable
+
+
+def test_scenarios_are_ordered_and_weighted(simple_company):
+    a = _base_assumptions(simple_company)
+    sc = scenarios(a)
+    assert [s.name for s in sc] == ["Bear", "Base", "Bull"]
+    vals = [s.result.per_share for s in sc]
+    assert vals[0] < vals[1] < vals[2]
+    assert sc[1].result.per_share == pytest.approx(run_dcf(a).per_share)
+    assert sc[0].result.assumptions.wacc == pytest.approx(a.wacc + 0.005)
+    assert sc[2].result.assumptions.ebitda_margin[0] == pytest.approx(a.ebitda_margin[0] + 0.02)
+    w = probability_weighted(sc, [0.25, 0.5, 0.25])
+    assert w == pytest.approx(0.25 * vals[0] + 0.5 * vals[1] + 0.25 * vals[2])
+    assert probability_weighted(sc, [0, 0, 0]) is None
+
+
+def test_implied_growth_when_value_falls_with_growth(simple_company):
+    # Heavy working-capital needs: each extra unit of growth destroys value. The solver must still find the root.
+    a = _replace(_base_assumptions(simple_company), nwc_pct_incremental_revenue=3.0)
+    v0 = run_dcf(a).per_share
+    v1 = run_dcf(_replace(a, revenue_growth=[g + 0.01 for g in a.revenue_growth])).per_share
+    assert v1 < v0
+    ig = implied_growth(a, v1)
+    assert ig.solvable and ig.shift == pytest.approx(0.01, abs=1e-4)
+
+
+def test_report_valuation_mentions_scenarios_and_reverse_dcf(simple_company):
+    from atlas.analysis.market_snapshot import build_market_snapshot
+    from atlas.analysis.risk import build_risk_register
+    from atlas.reports.research_report import build_report
+    from tests.test_review_fixes import _research
+    r = _research(simple_company)
+    a = _replace(default_assumptions(r.fundamentals, wacc=0.09), diluted_shares=100.0)
+    res = run_dcf(a)
+    r.market = build_market_snapshot(r.fundamentals, None, manual_price=res.per_share * 1.1)
+    rep = build_report(r, build_risk_register(r), dcf_result=res)
+    text = " ".join(next(s for s in rep.sections if s.title == "Valuation").paragraphs)
+    assert "Scenarios" in text and "bear" in text and "Reverse DCF" in text

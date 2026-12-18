@@ -14,6 +14,7 @@ from typing import Optional
 
 from ..core import fmt
 from ..core.metrics import METRIC_BY_KEY, cagr, fmt_metric
+from ..analysis.dcf import implied_growth, scenarios
 from ..analysis.scores import altman_z, piotroski
 from ..analysis.risk import DISCLOSED, HIGH, MEDIUM, RiskRegister
 
@@ -259,6 +260,21 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
             + (f" (implied exit multiple {dcf_result.implied_exit_multiple:.1f}x EBITDA)." if dcf_result.implied_exit_multiple else "."))
         for w in a.warnings:
             val.paragraphs.append(f"Data gap: {w}")
+        if dcf_result.per_share is not None:
+            sc = scenarios(a)
+            if all(x.result is not None and x.result.per_share is not None for x in sc):
+                val.paragraphs.append(
+                    "Scenarios (growth ±3pp, EBITDA margin ±2pp, WACC ∓0.5pp in every year): bear "
+                    + ", base ".join(fmt.per_share(x.result.per_share) for x in sc[:2])
+                    + f", bull {fmt.per_share(sc[2].result.per_share)} per share.")
+            price = snap.price.value if snap.price else None
+            if price:
+                ig = implied_growth(a, price)
+                val.paragraphs.append(
+                    (f"Reverse DCF: at {fmt.per_share(price)} the price is consistent with year-1 revenue growth of "
+                     f"{fmt.pct(ig.growth_path[0], signed=True)} and a {a.years}-year revenue CAGR of "
+                     f"{fmt.pct(ig.cagr, signed=True)}, holding the other assumptions fixed.")
+                    if ig.solvable else f"Reverse DCF: {ig.note}")
         val.table = [["Assumption", "Value", "Basis"],
                      ["Revenue growth (yr 1 → yr N)", f"{fmt.pct(a.revenue_growth[0])} → {fmt.pct(a.revenue_growth[-1])}", a.rationale.get("revenue_growth", "User input")],
                      ["EBITDA margin", f"{fmt.pct(a.ebitda_margin[0])} → {fmt.pct(a.ebitda_margin[-1])}", a.rationale.get("ebitda_margin", "User input")],
