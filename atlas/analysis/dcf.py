@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     from .beta import BetaEstimate
+    from ..core.ttm import TTMSet
 
 from ..core.metrics import cagr, effective_tax_rate, safe_div
 from ..core.models import Fundamentals
@@ -377,6 +378,33 @@ def default_wacc_inputs(f: Fundamentals, market_cap: Optional[float], beta: Opti
         else:
             why["equity_weight"] = "Assumption: 85% equity weight — neither market nor positive book equity available."
     return w, why
+
+
+def ttm_base(a: DCFAssumptions, ttm: "TTMSet") -> DCFAssumptions:
+    """The same assumptions re-based on trailing-twelve-month revenue and the latest 10-Q balance sheet.
+
+    Only levels move to the latest quarter (starting revenue, net debt, non-controlling interest);
+    the rates — growth path, margins, D&A, capex, working capital, tax — stay the historical averages,
+    so a TTM valuation differs from the fiscal-year one only by being more recent.
+    """
+    rev = ttm.value("revenue")
+    if rev is None or rev <= 0:
+        raise DCFError("No trailing-twelve-month revenue is available, so the DCF cannot start from TTM.")
+    why = dict(a.rationale)
+    why["base_revenue"] = (f"Calculated: {ttm.label} revenue (latest quarter) = latest fiscal year + current "
+                           "year-to-date − prior year-to-date, from 10-Q filings.")
+    nd = ttm.value("net_debt")
+    if nd is not None:
+        why["net_debt"] = f"Calculated: total debt − cash − short-term investments from the {ttm.end} 10-Q balance sheet."
+    else:
+        nd = a.net_debt
+        why["net_debt"] = (why.get("net_debt", "") + f" (fiscal year-end; the {ttm.end} 10-Q does not tag every "
+                           "debt and cash line)").strip()
+    mi = ttm.value("minority_interest")
+    why["rates_basis"] = ("Growth, margins, D&A, capex, working capital and tax are the same historical averages as "
+                          "the fiscal-year base; only starting revenue and the balance sheet use the latest quarter.")
+    return replace(a, base_revenue=rev, net_debt=nd, minority_interest=a.minority_interest if mi is None else mi,
+                   base_year_label=ttm.label, rationale=why)
 
 
 def default_assumptions(f: Fundamentals, wacc: float, years: int = 5, terminal_growth: float = 0.025,

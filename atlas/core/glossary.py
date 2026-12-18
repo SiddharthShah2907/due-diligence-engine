@@ -62,7 +62,8 @@ _TERMS: tuple[Term, ...] = (
          "ATLAS suggests peers by SEC industry code and revenue size; the analyst should curate the list.", "",
          ("comps", "peers")),
     Term("Trailing twelve months (TTM)", "Data", "The most recent four quarters, built from filings as latest fiscal "
-         "year + current year-to-date − prior year-to-date. Fresher than annual figures.", "", ("TTM", "LTM")),
+         "year + current year-to-date − prior year-to-date. Fresher than annual figures. The DCF can start from TTM "
+         "revenue and the latest quarter's balance sheet.", "", ("TTM", "LTM")),
     Term("Provenance labels", "Data", "Every figure is tagged by origin: REPORTED (taken from an SEC filing), CALC "
          "(ATLAS arithmetic on reported data), MARKET (third-party market data), USER (entered by you) or "
          "ASSUMPTION (a stated default).", "", ("reported", "calculated", "assumption")),

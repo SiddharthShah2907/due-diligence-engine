@@ -161,7 +161,7 @@ def _dcf_sheet(wb: Workbook, research, a: Optional[DCFAssumptions]) -> None:
     ws["A4"] = "Inputs"
     ws["A4"].font = F_BOLD
     r_rev = inp(5, "Base-year revenue ($m)", a.base_revenue / 1e6, NUM_M,
-                f"Reported revenue, {a.base_year_label}.")
+                why.get("base_revenue") or f"Reported revenue, {a.base_year_label}.")
     r_da = inp(6, "D&A / revenue", a.da_pct_revenue, PCT, why.get("da_pct_revenue", ""))
     r_capex = inp(7, "Capex / revenue", a.capex_pct_revenue, PCT, why.get("capex_pct_revenue", ""))
     r_nwc = inp(8, "NWC / change in revenue", a.nwc_pct_incremental_revenue, PCT,

@@ -6,7 +6,7 @@ import streamlit as st
 
 from ...analysis.comps import COMP_METRICS, build_comps, find_peers
 from ...analysis.dcf import (SCENARIO_SHIFTS, DCFAssumptions, DCFError, WACCInputs, default_assumptions,
-                             default_wacc_inputs, fade, implied_growth, probability_weighted, run_dcf, scenarios,
+                             default_wacc_inputs, fade, implied_growth, ttm_base, probability_weighted, run_dcf, scenarios,
                              sensitivity)
 from ...analysis.market_snapshot import MULTIPLE_LABELS, ttm_multiples
 from ...config import SETTINGS
@@ -124,11 +124,22 @@ def _dcf_tab(r) -> None:
             c.callout("For banks and insurers, cash-flow DCFs are generally replaced by dividend-discount or "
                       "excess-return (ROE vs cost of equity) models.", bold="Financial institution.")
         return
-    why = base.rationale
-    pfx = f"dcf_{t}_"
     left, right = st.columns([1, 2.1], gap="large")
     with left:
         c.section("Assumptions", "All are inputs, not guidance")
+        pfx = f"dcf_{t}_"
+        ttm = r.ttm if (r.ttm is not None and r.ttm.value("revenue")) else None
+        if ttm is not None:
+            fy_opt, ttm_opt = f"Fiscal year {base.base_year_label}", f"Last twelve months to {ttm.end}"
+            choice = st.radio("Starting point", [fy_opt, ttm_opt], key=f"dcf_base_{t}",
+                              help="TTM starts the projection from trailing-twelve-month revenue and the latest 10-Q "
+                                   "balance sheet. Growth, margins, capex, working capital and tax stay the historical "
+                                   "averages either way. Each starting point keeps its own inputs.")
+            if choice == ttm_opt:
+                base = ttm_base(base, ttm)
+                pfx = f"dcf_{t}_ttm_"
+    why = base.rationale
+    with left:
         if st.button("Reset to historical defaults", use_container_width=True):
             for k in [k for k in st.session_state if k.startswith(pfx)]:
                 del st.session_state[k]
@@ -202,7 +213,7 @@ def _dcf_tab(r) -> None:
             c.callout(w, "warn", "Data gap.")
         price = r.market.price.value if r.market.price else None
         upside = (res.per_share / price - 1) if (price and res.per_share) else None
-        c.section("Output", f"Base year {base.base_year_label}")
+        c.section("Output", f"Base: {base.base_year_label}")
         c.kpi_grid([
             c.kpi("Enterprise value", fmt.money(res.enterprise_value), "PV(UFCF) + PV(TV)", "calculated"),
             c.kpi("Equity value", fmt.money(res.equity_value), "EV − net debt − NCI", "calculated"),

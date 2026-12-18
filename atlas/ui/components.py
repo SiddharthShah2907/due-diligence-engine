@@ -143,9 +143,9 @@ def fact_kpi(label: str, fact: Optional[Fact], formatter=fmt.money, sub: str = "
                kind=fact.kind, title=fact.citation())
 
 
-def _stmt_cell(fact: Optional[Fact], scale: float, extra_cls: str = "") -> str:
+def _stmt_cell(fact: Optional[Fact], scale: float, extra_cls: str = "", missing: str = "") -> str:
     if fact is None:
-        return f'<td class="na {extra_cls}" title="Not reported for this period">—</td>'
+        return f'<td class="na {extra_cls}" title="{e(missing or "Not reported for this period")}">—</td>'
     v = fact.value
     if fact.unit == "USD":
         txt = f"{v / scale:,.0f}" if abs(v / scale) >= 10 else f"{v / scale:,.1f}"
@@ -180,7 +180,7 @@ def statement_table(f: Fundamentals, rows: list[tuple[str, str, str]], n: int = 
             continue
         cells = [_stmt_cell(series.get(p.end), scale) for p in periods]
         if ttm is not None:
-            cells.append(_stmt_cell(ttm.fact(key), scale, "ttm"))
+            cells.append(_stmt_cell(ttm.fact(key), scale, "ttm", getattr(ttm, "gap_reasons", {}).get(key, "")))
         body.append(f'<tr class="{e(style)}"><td>{e(label)}</td>{"".join(cells)}</tr>')
     if not body:
         return '<div class="at-empty">No data for this statement.</div>'

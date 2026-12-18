@@ -258,7 +258,7 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
     if dcf_result is not None:
         a = dcf_result.assumptions
         val.paragraphs.append(
-            f"Discounted cash flow (base year {a.base_year_label}): enterprise value {fmt.money(dcf_result.enterprise_value)}, "
+            f"Discounted cash flow (base period {a.base_year_label}): enterprise value {fmt.money(dcf_result.enterprise_value)}, "
             f"equity value {fmt.money(dcf_result.equity_value)}"
             + (f", {fmt.per_share(dcf_result.per_share)} per share" if dcf_result.per_share else "")
             + f". Terminal value is {dcf_result.tv_share_of_ev * 100:.0f}% of EV"

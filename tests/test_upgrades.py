@@ -738,3 +738,83 @@ def test_report_shows_altman_excluding_finance_arm():
     sec = next(s for s in build_report(r, build_risk_register(r)).sections if s.title == "Financial strength scores")
     text = " ".join(sec.paragraphs)
     assert "Excluding the captive finance arm" in text and "matched debt" in text
+
+
+# --- TTM: equivalent concepts in 10-Qs, and annual-only items explained -----------------------
+def _ttm_alt(fy_alt=None) -> dict:
+    cf = _ttm_company()
+    g = cf["facts"]["us-gaap"]
+    # R&D: the 10-K uses ResearchAndDevelopmentExpense, the 10-Qs only the "excluding IPR&D" concept.
+    g["ResearchAndDevelopmentExpense"] = {"units": {"USD": [annual(2024, 60.0)]}}
+    alt = [_q("2025-01-01", "2025-09-30", 50.0), _q("2024-01-01", "2024-09-30", 40.0)]
+    if fy_alt is not None:
+        alt.append(annual(2024, fy_alt))
+    g["ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"] = {"units": {"USD": alt}}
+    # Dividends: only annual. PP&E: 10-K and 10-Q use different equivalent concepts.
+    g["PaymentsOfDividends"] = {"units": {"USD": [annual(2024, 30.0)]}}
+    g["PropertyPlantAndEquipmentNet"] = {"units": {"USD": [instant(2024, 500.0)]}}
+    g["PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"] = {
+        "units": {"USD": [fact(520.0, "2025-09-30", form="10-Q", filed="2025-11-01")]}}
+    return cf
+
+
+def test_ttm_uses_an_equivalent_concept_when_the_10k_concept_is_not_in_10qs():
+    cf = _ttm_alt()                                   # alternative concept has no 10-K value: a tag switch
+    t = build_ttm(cf, build_fundamentals(cf))
+    assert t.value("rnd") == pytest.approx(60 + 50 - 40)
+    assert "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost" in t.items["rnd"].formula
+    assert t.value("ppe") == 520.0
+
+
+def test_ttm_accepts_an_equivalent_concept_only_if_its_annual_value_matches():
+    ok = build_ttm(_ttm_alt(fy_alt=60.2), build_fundamentals(_ttm_alt(fy_alt=60.2)))
+    assert ok.value("rnd") == pytest.approx(60 + 50 - 40)     # within 1%: same definition
+    cf = _ttm_alt(fy_alt=75.0)                                 # differs by 25%: a different definition
+    t = build_ttm(cf, build_fundamentals(cf))
+    assert "rnd" not in t.items
+
+
+def test_ttm_lists_items_reported_only_annually():
+    cf = _ttm_alt()
+    t = build_ttm(cf, build_fundamentals(cf))
+    assert "dividends_paid" not in t.items and "dividends_paid" in t.annual_only
+    assert "revenue" not in t.annual_only and "rnd" not in t.annual_only
+
+
+def test_ttm_gives_a_reason_for_every_missing_reported_item():
+    cf = _ttm_alt(fy_alt=75.0)                       # R&D equivalent rejected: different annual value
+    g = cf["facts"]["us-gaap"]
+    # Buybacks: last year's YTD exists, this year's does not (paused?) -> not assumed zero.
+    g["PaymentsForRepurchaseOfCommonStock"] = {"units": {"USD": [annual(2024, 25.0),
+                                                                  _q("2024-01-01", "2024-09-30", 20.0)]}}
+    f = build_fundamentals(cf)
+    t = build_ttm(cf, f)
+    p = f.latest_period()
+    reported = [k for k in ("rnd", "dividends_paid", "buybacks") if f.fact(k, p.end) is not None]
+    assert set(reported) <= set(t.gap_reasons)
+    assert "annual" in t.gap_reasons["dividends_paid"]
+    assert "not treated as zero" in t.gap_reasons["buybacks"]
+    assert "different" in t.gap_reasons["rnd"]
+
+
+# --- DCF on a TTM base --------------------------------------------------------------------------
+def test_dcf_ttm_base_moves_revenue_and_balance_sheet_only():
+    from atlas.analysis.dcf import DCFError, ttm_base
+    cf = _ttm_company()
+    g = cf["facts"]["us-gaap"]
+    g["OperatingIncomeLoss"] = {"units": {"USD": [annual(2023, 150.0), annual(2024, 170.0)]}}
+    g["DepreciationDepletionAndAmortization"] = {"units": {"USD": [annual(2023, 30.0), annual(2024, 32.0)]}}
+    g["LongTermDebt"] = {"units": {"USD": [instant(2024, 400.0),
+                                           fact(380.0, "2025-09-30", form="10-Q", filed="2025-11-01")]}}
+    f = build_fundamentals(cf)
+    t = build_ttm(cf, f)
+    base = default_assumptions(f, wacc=0.09)
+    a = ttm_base(base, t)
+    assert a.base_revenue == pytest.approx(1000 + 820 - 740)
+    assert a.net_debt == pytest.approx(t.value("net_debt")) and a.net_debt != base.net_debt
+    assert a.revenue_growth == base.revenue_growth and a.ebitda_margin == base.ebitda_margin
+    assert a.capex_pct_revenue == base.capex_pct_revenue and a.tax_rate == base.tax_rate
+    assert "TTM" in a.base_year_label and "latest quarter" in a.rationale["base_revenue"]
+    t.items.pop("revenue")
+    with pytest.raises(DCFError):
+        ttm_base(base, t)
