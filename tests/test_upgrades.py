@@ -397,3 +397,79 @@ def test_filing_events_keep_periodic_reports_and_material_8ks():
     ev = filing_events(fl, start="2021-01-01")
     assert [e["form"] for e in ev] == ["8-K", "10-K"]  # oldest first
     assert "Results of operations" in ev[0]["label"]
+
+
+# --- Upgrade 7: Excel export --------------------------------------------------------------------
+import io as _io  # noqa: E402
+import re as _re  # noqa: E402
+
+from openpyxl import load_workbook  # noqa: E402
+from openpyxl.utils import column_index_from_string, get_column_letter  # noqa: E402
+
+from atlas.reports.excel import build_workbook  # noqa: E402
+
+
+def _evaluate(ws, ref: str, cache: dict):
+    """Evaluate a cell of the small formula subset the DCF sheet uses (+ - * / ^, SUM, MAX, IF, MIN)."""
+    ref = ref.replace("$", "")
+    if ref in cache:
+        return cache[ref]
+    v = ws[ref].value
+    if isinstance(v, str) and v.startswith("="):
+        expr = v[1:].replace("$", "").replace("^", "**").replace("<>", "!=")
+
+        def rng(m):
+            c1, r1, c2, r2 = m.group(1), int(m.group(2)), m.group(3), int(m.group(4))
+            cells = [f"{get_column_letter(ci)}{ri}" for ci in range(column_index_from_string(c1),
+                                                                    column_index_from_string(c2) + 1)
+                     for ri in range(r1, r2 + 1)]
+            return "[" + ",".join(f"_v('{x}')" for x in cells) + "]"
+        expr = _re.sub(r"\b([A-Z]{1,2})(\d+):([A-Z]{1,2})(\d+)\b", rng, expr)
+        expr = _re.sub(r"(?<!_v\(')\b([A-Z]{1,2}\d+)\b(?!')", r"_v('\1')", expr)
+        env = {"_v": lambda r: _evaluate(ws, r, cache), "SUM": lambda xs: sum(xs),
+               "MAX": lambda *a: max(a), "MIN": lambda *a: min(a), "IF": lambda c, a, b: a if c else b}
+        v = eval(expr, env)  # noqa: S307 - test-only evaluator over our own generated formulas
+    cache[ref] = v
+    return v
+
+
+def _wb_for(simple_company):
+    from tests.test_review_fixes import _research
+    r = _research(simple_company)
+    a = _replace(default_assumptions(r.fundamentals, wacc=0.09), diluted_shares=50e6, net_debt=250e6)
+    return r, a, load_workbook(_io.BytesIO(build_workbook(r, a)))
+
+
+def test_workbook_has_expected_sheets(simple_company):
+    _, _, wb = _wb_for(simple_company)
+    assert wb.sheetnames == ["Cover", "Income Statement", "Balance Sheet", "Cash Flow", "Ratios", "DCF"]
+    ws = wb["Income Statement"]
+    assert ws["A1"].value and "USD" in str(ws["A3"].value)
+    assert any(c.value == "Revenue" for c in ws["A"])
+
+
+def test_dcf_sheet_formulas_reproduce_run_dcf(simple_company):
+    _, a, wb = _wb_for(simple_company)
+    ws = wb["DCF"]
+    names = {ws.cell(row=i, column=1).value: i for i in range(1, ws.max_row + 1)}
+    res = run_dcf(a)
+    for label, expected, scale in (("Enterprise value ($m)", res.enterprise_value, 1e6),
+                                   ("Equity value ($m)", res.equity_value, 1e6),
+                                   ("Value per share ($)", res.per_share, 1.0),
+                                   ("Terminal value ($m)", res.terminal_value, 1e6)):
+        cell = ws.cell(row=names[label], column=2)
+        assert str(cell.value).startswith("="), label
+        assert _evaluate(ws, cell.coordinate, {}) * scale == pytest.approx(expected, abs=0.01 if scale == 1 else 1.0)
+
+
+def test_dcf_formulas_reference_the_input_cells(simple_company):
+    _, a, wb = _wb_for(simple_company)
+    ws = wb["DCF"]
+    names = {ws.cell(row=i, column=1).value: i for i in range(1, ws.max_row + 1)}
+    wacc_ref = f"$B${names['WACC']}"
+    assert ws.cell(row=names["WACC"], column=2).value == pytest.approx(a.wacc)
+    assert any(wacc_ref in str(c.value) for c in ws[names["Discount factor"]])
+    # Changing an input changes the output (formulas, not pasted values).
+    ws.cell(row=names["WACC"], column=2).value = a.wacc + 0.01
+    eq = ws.cell(row=names["Value per share ($)"], column=2).coordinate
+    assert _evaluate(ws, eq, {}) < run_dcf(a).per_share

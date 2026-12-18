@@ -13,6 +13,7 @@ from ...config import SETTINGS
 from ...core import fmt
 from ...data.sec import get_sec_client
 from .. import charts, components as c
+from ...reports.excel import build_workbook
 from ..state import beta_from_prices, company_strip, require_company, financials_available
 
 
@@ -190,6 +191,10 @@ def _dcf_tab(r) -> None:
             c.callout(str(exc), "neg", "Invalid assumptions.")
             return
         st.session_state[f"dcf_result_{t}"] = res
+        st.download_button("Download Excel model", build_workbook(r, assumptions), file_name=f"{t}_ATLAS_model.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           help="Statements, ratios and this DCF as live Excel formulas: change an input cell and "
+                                "the valuation recalculates.")
         for w in assumptions.warnings:
             c.callout(w, "warn", "Data gap.")
         price = r.market.price.value if r.market.price else None

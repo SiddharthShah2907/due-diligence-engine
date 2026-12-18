@@ -9,6 +9,7 @@ from ...analysis.risk import build_risk_register
 from ...reports.pdf import render_pdf
 from ...reports.research_report import build_report
 from .. import components as c
+from ...reports.excel import build_workbook
 from ..state import beta_from_prices, company_strip, require_company, financials_available
 
 
@@ -52,11 +53,15 @@ def render() -> None:
         report = build_report(r, build_risk_register(r), dcf, comps, dcf_note)
         st.session_state[f"report_{r.ticker}"] = report
         pdf = render_pdf(report, r)
-    a, b, _ = st.columns([1, 1, 3])
+        xlsx = build_workbook(r, dcf.assumptions if dcf is not None else None)
+    a, b, x, _ = st.columns([1, 1, 1, 2])
     a.download_button("Download PDF", pdf, file_name=f"{r.ticker}_ATLAS_research_report.pdf", mime="application/pdf",
                       type="primary", use_container_width=True)
     b.download_button("Download Markdown", report.to_markdown(), file_name=f"{r.ticker}_ATLAS_research_report.md",
                       mime="text/markdown", use_container_width=True)
+    x.download_button("Download Excel", xlsx, file_name=f"{r.ticker}_ATLAS_model.xlsx", use_container_width=True,
+                      mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                      help="Statements with filing citations, ratios and a live DCF built from Excel formulas.")
 
     c.section("Preview")
     c.strip([(k, v) for k, v in report.headline], big_first=False)
