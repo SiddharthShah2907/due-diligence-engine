@@ -242,7 +242,7 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
                      ["EBITDA margin", f"{fmt.pct(a.ebitda_margin[0])} → {fmt.pct(a.ebitda_margin[-1])}", a.rationale.get("ebitda_margin", "User input")],
                      ["Capex / revenue", fmt.pct(a.capex_pct_revenue), a.rationale.get("capex_pct_revenue", "User input")],
                      ["Tax rate", fmt.pct(a.tax_rate), a.rationale.get("tax_rate", "User input")],
-                     ["WACC", fmt.pct(a.wacc), "CAPM-based; see Valuation module"],
+                     ["WACC", fmt.pct(a.wacc), a.rationale.get("wacc", "CAPM-based; see Valuation module")],
                      ["Terminal growth", fmt.pct(a.terminal_growth), a.rationale.get("terminal_growth", "User input")]]
         val.note = "All DCF inputs are assumptions anchored to reported history, not company guidance." + (f" {dcf_note}" if dcf_note else "")
     if comps is not None:

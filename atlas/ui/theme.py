@@ -47,6 +47,9 @@ def register_plotly_template() -> None:
 CSS = f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
+.at-kv {{ display:grid; grid-template-columns:1fr auto; gap:.3rem .9rem; font-size:.82rem; margin:.2rem 0 .6rem; }}
+.at-kv span {{ color:{MUTED}; }}
+.at-kv b {{ color:{TEXT}; font-weight:500; text-align:right; }}
 
 html, body, [class*="css"], .stApp {{ font-family: {FONT_UI}; }}
 .stApp {{ background: {BG}; color: {TEXT}; }}

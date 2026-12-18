@@ -5,10 +5,13 @@ from __future__ import annotations
 import copy
 from typing import Optional
 
+import pandas as pd
 import streamlit as st
 
 from ..config import SETTINGS
 from ..core import fmt
+from ..analysis.beta import BetaEstimate, estimate_beta, monthly_pairs
+from ..data.market import get_price_history
 from ..data.sec import DataUnavailable, get_sec_client
 from ..services.history import clean_ticker_param, push_recent
 from ..services.research import CompanyResearch, load_company
@@ -31,6 +34,31 @@ def _load_cached(ticker: str, with_text: bool = True, with_mix: bool = True) -> 
 def load_light(ticker: str) -> CompanyResearch:
     """Statements + metrics + quote only (for watchlists and comparisons)."""
     return load_company(ticker, with_market=SETTINGS.market_data_enabled, with_text=False, with_mix=False)
+
+
+BETA_BENCHMARK = "SPY"
+BETA_YEARS = 5
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def beta_from_prices(ticker: str) -> tuple[Optional[BetaEstimate], Optional[pd.DataFrame], str]:
+    """5-year monthly regression beta against SPY: (estimate or None, monthly return pairs, message)."""
+    if not SETTINGS.market_data_enabled:
+        return None, None, "Market data is disabled, so beta cannot be estimated from prices."
+    start = (pd.Timestamp.today().normalize() - pd.DateOffset(years=BETA_YEARS, months=1)).strftime("%Y-%m-%d")
+    try:
+        px = get_price_history([ticker, BETA_BENCHMARK], start)
+    except DataUnavailable as exc:
+        return None, None, f"Price history unavailable: {exc}"
+    px = px[px.index <= pd.Timestamp.today().normalize() - pd.offsets.MonthEnd(1)]  # complete months only
+    sym = ticker.upper().replace(".", "-")
+    if sym not in px.columns or BETA_BENCHMARK not in px.columns:
+        return None, None, f"No price history for {ticker} or {BETA_BENCHMARK}."
+    pairs = monthly_pairs(px[sym], px[BETA_BENCHMARK])
+    est = estimate_beta(px[sym], px[BETA_BENCHMARK], BETA_BENCHMARK)
+    if est is None:
+        return None, pairs, f"Only {len(pairs)} monthly returns available; at least 24 are needed for a beta estimate."
+    return est, pairs, ""
 
 
 def active_ticker() -> Optional[str]:

@@ -18,7 +18,10 @@ own reported history* and are described as such — they are not management guid
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from .beta import BetaEstimate
 
 from ..core.metrics import cagr, effective_tax_rate, safe_div
 from ..core.models import Fundamentals
@@ -199,7 +202,10 @@ def _avg_ratio(f: Fundamentals, num: str, den: str, years: int = 3, absolute: bo
     return sum(vals) / len(vals) if vals else None
 
 
-def default_wacc_inputs(f: Fundamentals, market_cap: Optional[float], beta: Optional[float]) -> tuple[WACCInputs, dict[str, str]]:
+def default_wacc_inputs(f: Fundamentals, market_cap: Optional[float], beta: Optional[float],
+                        beta_estimate: Optional["BetaEstimate"] = None) -> tuple[WACCInputs, dict[str, str]]:
+    """Default CAPM/WACC inputs. Beta priority: vendor beta, then a regression estimate from price
+    history (Blume-adjusted), then an assumed 1.0."""
     why: dict[str, str] = {}
     w = WACCInputs()
     why["risk_free"] = "Assumption: approximate long-run US 10-year Treasury yield. Update to the current yield."
@@ -207,8 +213,11 @@ def default_wacc_inputs(f: Fundamentals, market_cap: Optional[float], beta: Opti
     if beta is not None and 0.2 <= beta <= 3.0:
         w.beta = beta
         why["beta"] = "Market data: vendor-reported beta (historical regression vs. index)."
+    elif beta_estimate is not None and 0.2 <= beta_estimate.adjusted <= 3.0:
+        w.beta = beta_estimate.adjusted
+        why["beta"] = f"Calculated: {beta_estimate.describe()} (regression on Yahoo Finance prices)."
     else:
-        why["beta"] = "Assumption: beta of 1.0 (market average) — no vendor beta available."
+        why["beta"] = "Assumption: beta of 1.0 (market average) — no vendor beta or price-history regression available."
     taxes = [effective_tax_rate(f, p) for p in f.periods[-3:]]
     taxes = [t for t in taxes if t is not None]
     if taxes:

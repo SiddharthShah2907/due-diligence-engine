@@ -106,3 +106,21 @@ def lines(series: dict[str, "object"], title: str = "", height: int = 340, pct: 
     if pct:
         fig.update_layout(yaxis_ticksuffix="%")
     return fig
+
+
+def beta_scatter(pairs, est, height: int = 260) -> go.Figure:
+    """Monthly stock vs benchmark returns with the fitted regression line."""
+    fig = _base(height)
+    x, y = pairs["x"] * 100, pairs["y"] * 100
+    fig.add_scatter(x=x, y=y, mode="markers", name="Monthly returns", showlegend=False,
+                    marker=dict(size=6, color=T.ACCENT, opacity=0.7),
+                    customdata=[d.strftime("%Y-%m") for d in pairs.index],
+                    hovertemplate="%{customdata}<br>Benchmark %{x:.1f}% · Stock %{y:.1f}%<extra></extra>")
+    lo, hi = float(x.min()), float(x.max())
+    intercept = float(pairs["y"].mean() - est.raw * pairs["x"].mean()) * 100
+    fig.add_scatter(x=[lo, hi], y=[intercept + est.raw * lo, intercept + est.raw * hi], mode="lines",
+                    name=f"Fit (raw β {est.raw:.2f})", showlegend=False, line=dict(color=T.TEXT, width=1.5),
+                    hoverinfo="skip")
+    fig.update_layout(xaxis_title=f"{est.benchmark} monthly return", yaxis_title="Stock monthly return",
+                      xaxis_ticksuffix="%", yaxis_ticksuffix="%", margin=dict(t=16))
+    return fig

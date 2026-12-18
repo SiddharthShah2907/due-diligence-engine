@@ -12,7 +12,7 @@ from ...config import SETTINGS
 from ...core import fmt
 from ...data.sec import get_sec_client
 from .. import charts, components as c
-from ..state import company_strip, require_company, financials_available
+from ..state import beta_from_prices, company_strip, require_company, financials_available
 
 
 @st.cache_data(ttl=7 * 86400, show_spinner=False)
@@ -27,11 +27,39 @@ def _pct_input(col, label: str, key: str, default: float, lo: float, hi: float, 
     return v / 100.0
 
 
+def _beta_panel(est, pairs, msg: str, vendor_beta) -> None:
+    label = (f"Beta estimate · {est.adjusted:.2f} (R² {est.r2:.2f})" if est is not None else "Beta estimate · unavailable")
+    vendor_ok = vendor_beta is not None and 0.2 <= vendor_beta <= 3.0
+    with st.expander(label):
+        if est is None:
+            fallback = f"the vendor beta of {vendor_beta:.2f}" if vendor_ok else "an assumed beta of 1.0"
+            st.caption(f"{msg} The default WACC uses {fallback}; edit it above if you have a better figure.")
+            return
+        if vendor_ok:
+            st.caption(f"The default WACC uses the vendor beta ({vendor_beta:.2f}). This independent regression is "
+                       f"shown as a cross-check.")
+        else:
+            st.caption("No usable vendor beta, so the default WACC uses the Blume-adjusted estimate below.")
+        rows = [("Raw beta (OLS slope)", f"{est.raw:.2f}"), ("Blume-adjusted", f"{est.adjusted:.2f}"),
+                ("Standard error", f"{est.std_err:.2f}"),
+                ("95% range (raw)", f"{est.raw - 1.96 * est.std_err:.2f} – {est.raw + 1.96 * est.std_err:.2f}"),
+                ("R²", f"{est.r2:.2f}"), ("Monthly returns", f"{est.n} ({est.start[:7]} → {est.end[:7]})")]
+        c.html('<div class="at-kv">' + "".join(f'<span>{c.e(k)}</span><b class="at-num">{c.e(v)}</b>' for k, v in rows)
+               + "</div>")
+        if pairs is not None and len(pairs):
+            st.plotly_chart(charts.beta_scatter(pairs, est), use_container_width=True, config={"displayModeBar": False})
+        st.caption(f"Monthly total returns from Yahoo Finance adjusted closes, regressed on {est.benchmark}. "
+                   "Blume adjustment = 0.67 × raw + 0.33 (betas tend to revert towards 1). A low R² means the market "
+                   "explains little of this stock's movement, so treat the estimate as rough.")
+
+
 def _dcf_tab(r) -> None:
     f = r.fundamentals
     t = r.ticker
     mc = r.market.market_cap.value if r.market.market_cap else None
-    w_default, w_why = default_wacc_inputs(f, mc, r.market.beta)
+    with st.spinner("Estimating beta from five years of monthly prices…"):
+        beta_est, beta_pairs, beta_msg = beta_from_prices(t)
+    w_default, w_why = default_wacc_inputs(f, mc, r.market.beta, beta_est)
     try:
         base = default_assumptions(f, w_default.wacc)
     except DCFError as exc:
@@ -76,17 +104,21 @@ def _dcf_tab(r) -> None:
             if pfx + "beta" not in st.session_state:
                 st.session_state[pfx + "beta"] = round(w_default.beta, 2)
             beta = a.number_input("Beta", 0.0, 4.0, step=0.05, key=pfx + "beta", help=w_why["beta"])
+            _beta_panel(beta_est, beta_pairs, beta_msg, r.market.beta)
             kd = _pct_input(b, "Pre-tax cost of debt (%)", pfx + "kd", w_default.pre_tax_cost_of_debt, 0.0, 0.25,
                             w_why["pre_tax_cost_of_debt"])
             we = _pct_input(a, "Equity weight (%)", pfx + "we", w_default.equity_weight, 0.0, 1.0, w_why["equity_weight"], step=1.0)
             wi = WACCInputs(risk_free=rf, equity_risk_premium=erp, beta=beta, pre_tax_cost_of_debt=kd, tax_rate=tax,
                             equity_weight=we)
             wacc = wi.wacc
+            beta_src = w_why["beta"] if abs(beta - round(w_default.beta, 2)) < 1e-9 else "Beta: user input."
+            why = {**why, "wacc": f"CAPM with beta {beta:.2f}. {beta_src}"}
             b.markdown(f'<div class="at-small" style="margin-top:1.9rem">Ke {fmt.pct(wi.cost_of_equity, 2)} · '
                        f'Kd(1−t) {fmt.pct(wi.after_tax_cost_of_debt, 2)}<br><b class="at-num">WACC {fmt.pct(wacc, 2)}</b></div>',
                        unsafe_allow_html=True)
         else:
             wacc = _pct_input(st, "WACC (%)", pfx + "wacc", w_default.wacc, 0.01, 0.30)
+            why = {**why, "wacc": "User input (direct)."}
         tg = _pct_input(st, "Terminal growth (%)", pfx + "tg", base.terminal_growth, -0.02, 0.05, why.get("terminal_growth", ""))
         with st.expander("Equity bridge inputs"):
             st.markdown(f'<div class="at-small">Net debt {fmt.money(base.net_debt)} · NCI {fmt.money(base.minority_interest)} · '

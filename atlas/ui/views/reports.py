@@ -9,7 +9,7 @@ from ...analysis.risk import build_risk_register
 from ...reports.pdf import render_pdf
 from ...reports.research_report import build_report
 from .. import components as c
-from ..state import company_strip, require_company, financials_available
+from ..state import beta_from_prices, company_strip, require_company, financials_available
 
 
 def render() -> None:
@@ -27,8 +27,11 @@ def render() -> None:
     if dcf is None:
         try:
             mc = r.market.market_cap.value if r.market.market_cap else None
-            w, _ = default_wacc_inputs(r.fundamentals, mc, r.market.beta)
-            dcf = run_dcf(default_assumptions(r.fundamentals, w.wacc))
+            est = beta_from_prices(r.ticker)[0]
+            w, w_why = default_wacc_inputs(r.fundamentals, mc, r.market.beta, est)
+            a = default_assumptions(r.fundamentals, w.wacc)
+            a.rationale["wacc"] = f"CAPM with beta {w.beta:.2f}. {w_why['beta']}"
+            dcf = run_dcf(a)
             dcf_note = "Historical-default assumptions used (not edited in the Valuation module)."
         except DCFError as exc:
             dcf, dcf_note = None, str(exc)
