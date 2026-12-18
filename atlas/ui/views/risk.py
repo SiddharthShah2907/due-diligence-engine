@@ -47,7 +47,8 @@ def _scores(r) -> None:
         c.kpi("Altman model", "Original Z" if z.model == "Z" else "Z″ (non-manufacturer)",
               "SIC 2000–3999 = manufacturer" if z.model == "Z" else "Book equity; no sales term"),
     ] + ([c.kpi("Altman excl. finance arm", f"{z.industrial.score:.2f}",
-                f"{z.industrial.zone} zone · approximation", "calculated")] if z.industrial else []))
+                f"{z.industrial.zone} zone · " + ("reported industrial column" if r.finance_arm and
+                r.finance_arm.industrial else "approximation"), "calculated")] if z.industrial else []))
     left, right = st.columns([1.25, 1], gap="large")
     with left:
         c.section("Piotroski F-score", pf.period_label)
@@ -66,6 +67,16 @@ def _scores(r) -> None:
         c.section(f"Altman {z.model}-score", z.period_label)
         if z.score is None:
             c.callout(z.note, "warn")
+            zi = z.industrial
+            if zi is not None:
+                rows = [[cmp.name, f"{cmp.value:.3f}", f"× {cmp.weight:g}", f"{cmp.contribution:.2f}"]
+                        for cmp in zi.components]
+                rows.append(["Score excl. finance arm", "", "", f"{zi.score:.2f}"])
+                classes = [["wrap", "", "na", ""]] * len(zi.components) + [["", "", "", _ZONE_KIND[zi.zone]]]
+                c.html(c.simple_table(["Component", "Ratio", "Weight", "Contribution"], rows, classes,
+                                      titles=[["", cmp.formula, "", ""] for cmp in zi.components] + [["", "", "", ""]]))
+                c.callout(zi.thresholds, _ZONE_KIND[zi.zone], f"{zi.zone} zone excluding the finance arm.")
+                st.caption(zi.note)
         else:
             zi = z.industrial
             if zi is None:
@@ -89,7 +100,8 @@ def _scores(r) -> None:
         st.caption("Altman (1968) original Z for public manufacturers; Z″ (1995) for other companies. Calibrated on "
                    "US industrial firms. A large lending arm (e.g. captive auto finance) pulls the reported score down "
                    "by construction, so when the 10-K shows finance receivables of at least 10% of assets (and, with "
-                   "leased equipment, 15%) ATLAS also shows the score with the finance arm removed. A screen, not a "
+                   "leased equipment, 15%) ATLAS also shows the score with the finance arm removed (from the company's own "
+                   "industrial column when the 10-K tags one). A screen, not a "
                    "forecast of default.")
 
 

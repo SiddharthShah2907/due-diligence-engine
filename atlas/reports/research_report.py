@@ -106,6 +106,10 @@ def _scores_section(research) -> ReportSection:
                                   f"{z.industrial.score:.2f} ({z.industrial.zone} zone). " + z.industrial.note)
     else:
         sec.paragraphs.append(f"Altman {z.model}-score: {z.note}")
+        if z.industrial is not None:
+            sec.paragraphs.append(f"Excluding the captive finance arm, the Altman {z.model}-score is "
+                                  f"{z.industrial.score:.2f} for {z.period_label} ({z.industrial.zone} zone; "
+                                  f"{z.industrial.thresholds}). " + z.industrial.note)
     sec.table = [["Piotroski test", "Rule", "Result", "Values (this year vs comparison)"]] + [
         [t.name, t.rule, "Pass" if t.result else ("Fail" if t.result is False else "n/a"), t.detail] for t in pf.tests]
     sec.note = ("Piotroski (2000) and Altman (1968; Z″ 1995) as published. Scores summarise reported statements; they "

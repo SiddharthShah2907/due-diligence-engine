@@ -271,6 +271,19 @@ def revenue_composition(client: SECClient, filing: FilingRef) -> RevenueComposit
 
 # ------------------------------------------------------------------ captive finance arm
 @dataclass
+class SegmentColumn:
+    """The industrial ("equipment / truck / automotive") column of a balance sheet split by business."""
+    member: str
+    assets: float
+    liabilities: float
+    current_assets: float
+    current_liabilities: float
+    revenue: Optional[float] = None
+    ebit: Optional[float] = None
+    ebit_basis: str = ""
+
+
+@dataclass
 class FinanceArm:
     """Balance-sheet footprint of a captive finance arm (Ford Credit, GM Financial, Cat Financial…)."""
     end: str                                   # balance-sheet date (ISO)
@@ -278,6 +291,9 @@ class FinanceArm:
     leased_equipment: Optional[float]          # equipment/vehicles on operating lease to customers, net
     basis: str                                 # the XBRL concepts (and member, if any) the figures came from
     accession: str = ""
+    finance_member: str = ""                   # the finance arm's column, when the 10-K reports one
+    finance_assets: Optional[float] = None     # total assets of that column
+    industrial: Optional[SegmentColumn] = None  # the rest of the company, as reported in its own column
 
     @property
     def total(self) -> float:
@@ -298,46 +314,71 @@ _LEASED_EQUIPMENT = "PropertySubjectToOrAvailableForOperatingLeaseNet"
 # business-group axes (GM uses its own BusinessGroupAxis).
 _ARM_AXIS = re.compile(r"Consolidat|Segments?Axis|LegalEntity|Group|Business", re.I)
 _ARM_MEMBER = re.compile(r"Financ|Credit", re.I)
+_NOT_A_COLUMN = re.compile(r"Elimin|Consolidat|Reconcil|Corporate|Adjust|NonSegment|Intersegment", re.I)
+_REVENUE = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet")
+_PRETAX = ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+           "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments")
 
 
-def _instant_facts(xml: str, end: str, concepts: set[str]) -> dict[str, list[tuple[list[tuple[str, str]], float]]]:
+@dataclass
+class _F:
+    local: str
+    standard: bool                    # us-gaap namespace
+    start: str                        # "" for instants
+    dims: tuple[tuple[str, str], ...]
+    value: float
+
+
+def _facts_ending(xml: str, end: str) -> list[_F]:
+    """Every numeric fact whose instant, or whose duration's end, is ``end``."""
     try:
         root = ET.fromstring(xml.encode("utf-8"))
     except ET.ParseError as exc:
         raise DataUnavailable(f"Could not parse XBRL instance: {exc}") from exc
-    contexts: dict[str, tuple[str, list[tuple[str, str]]]] = {}
+    contexts: dict[str, tuple[str, str, tuple[tuple[str, str], ...]]] = {}
     for ctx in root.iter():
         if _local(ctx.tag) != "context":
             continue
-        inst, dims = "", []
+        start = stop = ""
+        dims = []
         for el in ctx.iter():
             ln = _local(el.tag)
-            if ln == "instant":
-                inst = (el.text or "").strip()
+            if ln == "startDate":
+                start = (el.text or "").strip()
+            elif ln in ("instant", "endDate"):
+                stop = (el.text or "").strip()
             elif ln in ("explicitMember", "typedMember"):
                 dims.append(((el.get("dimension") or "").split(":")[-1], (el.text or "").strip().split(":")[-1]))
-        contexts[ctx.get("id", "")] = (inst, dims)
-    out: dict[str, list[tuple[list[tuple[str, str]], float]]] = {}
+        contexts[ctx.get("id", "")] = (start, stop, tuple(dims))
+    out: list[_F] = []
     for el in root:
-        ln = _local(el.tag)
-        if ln not in concepts or "us-gaap" not in el.tag or not el.text:
-            continue
         ctx = contexts.get(el.get("contextRef", ""))
-        if not ctx or ctx[0] != end:
+        if not ctx or ctx[1] != end or not el.text:
             continue
         try:
-            out.setdefault(ln, []).append((ctx[1], float(el.text)))
+            val = float(el.text)
         except ValueError:
             continue
+        out.append(_F(_local(el.tag), "us-gaap" in el.tag, ctx[0], ctx[2], val))
     return out
 
 
-def _resolve(facts, concept: str) -> Optional[tuple[float, str]]:
-    rows = facts.get(concept) or []
-    plain = [v for dims, v in rows if not dims]
+def _annual(start: str, end: str) -> bool:
+    from datetime import date
+    try:
+        return 300 <= (date.fromisoformat(end) - date.fromisoformat(start)).days <= 400
+    except ValueError:
+        return False
+
+
+def _resolve(facts: list[_F], concept: str) -> Optional[tuple[float, str]]:
+    """An instant value for ``concept`` (us-gaap, or a company concept with the same standard name)."""
+    rows = [x for x in facts if x.local == concept and not x.start]
+    rows.sort(key=lambda x: not x.standard)          # the standard concept first
+    plain = [x for x in rows if not x.dims]
     if plain:
-        return plain[0], concept
-    single = [(d[0][0], d[0][1], v) for d, v in rows if len(d) == 1]
+        return plain[0].value, concept
+    single = [(x.dims[0][0], x.dims[0][1], x.value) for x in rows if len(x.dims) == 1]
     pledged = {m: v for a, m, v in single if a == "PledgedStatusAxis"}
     if len(pledged) >= 2:
         return sum(pledged.values()), f"{concept} (pledged + not pledged)"
@@ -347,16 +388,68 @@ def _resolve(facts, concept: str) -> Optional[tuple[float, str]]:
     return None
 
 
-def parse_finance_arm(xml: str, end: str) -> Optional[FinanceArm]:
-    """Finance receivables and leased equipment at ``end`` from a 10-K instance; None if there are none.
+def _column_value(facts: list[_F], concepts: tuple[str, ...], axis: str, member: str, end: str,
+                  duration: bool) -> Optional[tuple[float, str]]:
+    # Income-statement figures are often tagged on a different axis (segment, product/service) with the
+    # same company-specific member, so durations match the member on any single axis.
+    for c in concepts:
+        for x in facts:
+            same = (x.dims == ((axis, member),)) if not duration else (len(x.dims) == 1 and x.dims[0][1] == member)
+            if x.local == c and x.standard and same and (_annual(x.start, end) if duration else not x.start):
+                return x.value, c
+    return None
 
-    Consolidated (undimensioned) facts are preferred. Otherwise a value reported only for the finance
-    arm's column (one member on a consolidation/segment axis) is used, or the sum of a pledged /
-    not-pledged split. Leased equipment counts only alongside finance receivables, so an operating
-    lessor (a rental or leasing business) is not mistaken for a captive finance arm.
+
+def _columns(facts: list[_F], end: str) -> tuple[str, Optional[float], Optional[SegmentColumn]]:
+    """(finance member, its assets, industrial column) when the balance sheet is split into an
+    industrial column and a finance column that together make up consolidated assets."""
+    total = next((x.value for x in facts if x.local == "Assets" and x.standard and not x.dims and not x.start), None)
+    by_axis: dict[str, dict[str, float]] = {}
+    for x in facts:
+        if x.local == "Assets" and x.standard and not x.start and len(x.dims) == 1:
+            by_axis.setdefault(x.dims[0][0], {})[x.dims[0][1]] = x.value
+    for axis, members in by_axis.items():
+        if not _ARM_AXIS.search(axis):
+            continue
+        fin = [m for m in members if _ARM_MEMBER.search(m)]
+        rest = [m for m in members if m not in fin and not _NOT_A_COLUMN.search(m)]
+        if len(fin) != 1 or len(rest) != 1:
+            continue
+        f_m, i_m = fin[0], rest[0]
+        if total and abs(members[f_m] + members[i_m] - total) > 0.1 * total:
+            continue          # the two columns don't make up the company
+        get = lambda cs, dur=False: _column_value(facts, cs, axis, i_m, end, dur)  # noqa: E731
+        parts = [get(("Liabilities",)), get(("AssetsCurrent",)), get(("LiabilitiesCurrent",))]
+        col = None
+        if all(parts):
+            rev = get(_REVENUE, True)
+            op = get(("OperatingIncomeLoss",), True)
+            pre, ie = get(_PRETAX, True), get(("InterestExpense", "InterestExpenseNonoperating"), True)
+            if op:
+                ebit, basis = op[0], "operating income"
+            elif pre and ie:
+                ebit, basis = pre[0] + abs(ie[0]), "pre-tax income + interest expense"
+            elif pre:
+                ebit, basis = pre[0], "pre-tax income (no interest expense reported for this column)"
+            else:
+                ebit, basis = None, ""
+            col = SegmentColumn(member=i_m, assets=members[i_m], liabilities=parts[0][0], current_assets=parts[1][0],
+                                current_liabilities=parts[2][0], revenue=rev[0] if rev else None, ebit=ebit,
+                                ebit_basis=basis)
+        return f_m, members[f_m], col
+    return "", None, None
+
+
+def parse_finance_arm(xml: str, end: str) -> Optional[FinanceArm]:
+    """Finance arm at ``end`` from a 10-K instance; None if the company has none.
+
+    Finance receivables: consolidated facts are preferred; otherwise a value reported only for the
+    finance arm's column, or the sum of a pledged / not-pledged split. A company concept carrying a
+    standard concept's exact name (e.g. Deere's) is accepted. Leased equipment counts only alongside
+    finance receivables, so an operating lessor is not mistaken for a captive finance arm. When the
+    balance sheet is split into an industrial and a finance column (e.g. PACCAR), both are read.
     """
-    wanted = {c for pair in _FIN_RECEIVABLE_PAIRS for c in pair} | set(_FIN_RECEIVABLE_TOTALS) | {_LEASED_EQUIPMENT}
-    facts = _instant_facts(xml, end, wanted)
+    facts = _facts_ending(xml, end)
     rec: Optional[tuple[float, str]] = None
     for cur, non in _FIN_RECEIVABLE_PAIRS:
         parts = [r for r in (_resolve(facts, cur), _resolve(facts, non)) if r]
@@ -368,11 +461,13 @@ def parse_finance_arm(xml: str, end: str) -> Optional[FinanceArm]:
             rec = _resolve(facts, c)
             if rec:
                 break
-    if rec is None or rec[0] <= 0:
+    fin_member, fin_assets, column = _columns(facts, end)
+    if (rec is None or rec[0] <= 0) and not fin_member:
         return None
-    lease = _resolve(facts, _LEASED_EQUIPMENT)
-    basis = rec[1] + (f"; {lease[1]}" if lease else "")
-    return FinanceArm(end=end, receivables=rec[0], leased_equipment=lease[0] if lease else None, basis=basis)
+    lease = _resolve(facts, _LEASED_EQUIPMENT) if rec else None
+    basis = (rec[1] if rec else "no finance receivables tagged") + (f"; {lease[1]}" if lease else "")
+    return FinanceArm(end=end, receivables=rec[0] if rec else 0.0, leased_equipment=lease[0] if lease else None,
+                      basis=basis, finance_member=fin_member, finance_assets=fin_assets, industrial=column)
 
 
 def finance_arm(client: SECClient, filing: FilingRef) -> Optional[FinanceArm]:

@@ -15,6 +15,7 @@ Both follow their original papers so results can be checked by hand:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -196,6 +197,23 @@ FIN_ARM_RECEIVABLES_MIN = 0.10
 FIN_ARM_TOTAL_MIN = 0.15
 
 
+def _z_components(manuf: bool, ta: float, tl: float, wc: float, re_: float, ebit: float, rev: Optional[float],
+                  eq: Optional[float], market_cap: Optional[float], basis: str = "total assets",
+                  liab: str = "total liabilities", ebit_label: str = "operating income") -> list[ZComponent]:
+    out = [ZComponent("Working capital / total assets", f"(current assets − current liabilities) / {basis}",
+                      wc / ta, 1.2 if manuf else 6.56),
+           ZComponent("Retained earnings / total assets", f"retained earnings / {basis}", re_ / ta,
+                      1.4 if manuf else 3.26),
+           ZComponent("EBIT / total assets", f"{ebit_label} / {basis}", ebit / ta, 3.3 if manuf else 6.72)]
+    if manuf:
+        out += [ZComponent("Market value of equity / total liabilities", f"market capitalisation / {liab}",
+                           market_cap / tl, 0.6),
+                ZComponent("Sales / total assets", f"revenue / {basis}", rev / ta, 1.0)]
+    else:
+        out.append(ZComponent("Book equity / total liabilities", f"shareholders' equity / {liab}", eq / tl, 1.05))
+    return out
+
+
 def altman_z(f: Fundamentals, market_cap: Optional[float], sic: Optional[str], is_financial: bool,
              finance_arm: Optional["FinanceArm"] = None) -> AltmanResult:
     p = f.latest_period()
@@ -211,10 +229,23 @@ def altman_z(f: Fundamentals, market_cap: Optional[float], sic: Optional[str], i
     v = lambda key: f.value(key, p.end)  # noqa: E731
     ta, ca, cl = v("total_assets"), v("current_assets"), v("current_liabilities")
     re_, ebit, rev, eq = v("retained_earnings"), v("operating_income"), v("revenue"), v("equity")
+    notes: list[str] = []
+    ebit_label = "operating income"
+    ebit_fact = f.fact("operating_income", p.end)
+    if ebit_fact is not None and ebit_fact.kind != "reported" and ebit_fact.formula:
+        ebit_label = "EBIT (calculated)"
+        notes.append(f"Operating income not reported; EBIT is calculated ({ebit_fact.formula}).")
+    if ebit is None and v("pretax_income") is not None and v("interest_expense") is not None:
+        # Altman's X3 is earnings before interest and taxes: build it when operating income isn't reported.
+        ebit = v("pretax_income") + abs(v("interest_expense"))
+        ebit_label = "(pre-tax income + interest expense)"
+        notes.append("Operating income not reported; EBIT = pre-tax income + interest expense.")
     tl = v("total_liabilities")
     if tl is None and ta is not None and eq is not None:
         tl = ta - eq - (v("minority_interest") or 0.0)
         out.liabilities_derived = True
+        notes.append("Total liabilities not reported; derived as total assets − equity − non-controlling interest.")
+    arm = finance_arm if finance_arm is not None and finance_arm.end == str(p.end) else None
     needed = {"total assets": ta, "current assets": ca, "current liabilities": cl, "retained earnings": re_,
               "operating income (EBIT)": ebit, "total liabilities": tl}
     if manuf:
@@ -226,33 +257,49 @@ def altman_z(f: Fundamentals, market_cap: Optional[float], sic: Optional[str], i
         out.note = "Not computed: " + ", ".join(missing) + " not reported for " + p.label + "."
         if ca is None and cl is None and ta is not None:
             out.note += (" The balance sheet is unclassified (no current / non-current split), as is common for "
-                         "companies with a large finance arm; Altman's working-capital ratio needs that split.")
-        return out
-    if ta <= 0 or tl <= 0:
+                         "companies with a large finance arm; Altman's working-capital ratio needs that split, and "
+                         "ATLAS does not invent one.")
+    elif ta <= 0 or tl <= 0:
         out.note = "Not computed: total assets or total liabilities are not positive."
-        return out
-    if manuf and not market_cap:
+    elif manuf and not market_cap:
         out.note = ("Not computed: the original Z-score needs the market value of equity, and no share price is "
                     "available. Enter a price in the company strip.")
-        return out
-    x1 = ZComponent("Working capital / total assets", "(current assets − current liabilities) / total assets",
-                    (ca - cl) / ta, 1.2 if manuf else 6.56)
-    x2 = ZComponent("Retained earnings / total assets", "retained earnings / total assets", re_ / ta,
-                    1.4 if manuf else 3.26)
-    x3 = ZComponent("EBIT / total assets", "operating income / total assets", ebit / ta, 3.3 if manuf else 6.72)
-    if manuf:
-        x4 = ZComponent("Market value of equity / total liabilities", "market capitalisation / total liabilities",
-                        market_cap / tl, 0.6)
-        x5 = ZComponent("Sales / total assets", "revenue / total assets", rev / ta, 1.0)
-        out.components = [x1, x2, x3, x4, x5]
     else:
-        x4 = ZComponent("Book equity / total liabilities", "shareholders' equity / total liabilities", eq / tl, 1.05)
-        out.components = [x1, x2, x3, x4]
+        out.components = _z_components(manuf, ta, tl, ca - cl, re_, ebit, rev, eq, market_cap, ebit_label=ebit_label)
+        out.score = sum(cmp.contribution for cmp in out.components)
+        out.note = " ".join(notes)
+    if arm is not None and re_ is not None and (market_cap or not manuf):
+        if arm.industrial is not None:
+            out.industrial = _industrial_reported(out, arm, manuf, re_, market_cap)
+        elif out.score is not None:
+            out.industrial = _industrial_only(out, arm, manuf, ta, tl, ca - cl, re_, ebit, rev, eq, market_cap)
+    if out.score is None and out.industrial is None and arm is not None and arm.receivables:
+        out.note += (f" A captive finance arm was detected (finance receivables {money(arm.receivables)}), but the "
+                     "10-K's XBRL does not tag a separate industrial balance sheet with current assets and "
+                     "liabilities, so a score excluding the arm cannot be calculated either.")
+    return out
+
+
+def _industrial_reported(base: AltmanResult, fa: "FinanceArm", manuf: bool, re_: float,
+                         market_cap: Optional[float]) -> Optional[AltmanResult]:
+    """The same Z model on the industrial column the company itself reports (e.g. PACCAR's Truck, Parts
+    and Other), so no assumption about how the finance arm is funded is needed."""
+    col = fa.industrial
+    if col.ebit is None or col.assets <= 0 or col.liabilities <= 0 or (manuf and col.revenue is None):
+        return None
+    out = AltmanResult(model=base.model, period_label=base.period_label)
+    out.components = _z_components(manuf, col.assets, col.liabilities, col.current_assets - col.current_liabilities,
+                                   re_, col.ebit, col.revenue, col.assets - col.liabilities, market_cap,
+                                   basis="industrial assets", liab="industrial liabilities",
+                                   ebit_label=col.ebit_basis)
     out.score = sum(cmp.contribution for cmp in out.components)
-    if out.liabilities_derived:
-        out.note = "Total liabilities not reported; derived as total assets − equity − non-controlling interest."
-    if finance_arm is not None and finance_arm.end == str(p.end):
-        out.industrial = _industrial_only(out, finance_arm, manuf, ta, tl, ca - cl, re_, ebit, rev, eq, market_cap)
+    name = re.sub(r"([a-z])([A-Z])", r"\1 \2", re.sub(r"Member$", "", col.member))
+    fin = re.sub(r"([a-z])([A-Z])", r"\1 \2", re.sub(r"Member$", "", fa.finance_member))
+    out.note = (f"Industrial column as reported in the 10-K ({name}: assets {money(col.assets)}, liabilities "
+                f"{money(col.liabilities)}, current assets {money(col.current_assets)}, current liabilities "
+                f"{money(col.current_liabilities)}), excluding the {fin} column. EBIT is the column's "
+                f"{col.ebit_basis}; sales are the column's revenue. Retained earnings are not split by column, so "
+                "they include the finance arm's; market value of equity is the whole company's.")
     return out
 
 

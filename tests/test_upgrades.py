@@ -858,3 +858,105 @@ def test_merge_companyfacts_keeps_predecessor_history_and_its_cik():
     assert f.latest_period().label == "FY2025" and f.value("revenue") == 1000.0
     assert f.fact("revenue").cik == 34088          # citation links to the predecessor's filing
     assert build_ttm(m, f).value("revenue") == pytest.approx(1000 + 800 - 740)
+
+
+# --- Finance arm reported as its own balance-sheet column (PACCAR style) -----------------------
+def _dur_ctx(cid, start, end, axis=None, member=None):
+    seg = (f'<segment><xbrldi:explicitMember dimension="{axis}">{member}</xbrldi:explicitMember></segment>'
+           if axis else "")
+    return (f'<context id="{cid}"><entity><identifier>1</identifier>{seg}</entity><period><startDate>{start}'
+            f'</startDate><endDate>{end}</endDate></period></context>')
+
+
+def _paccar_xml(with_liabilities=True):
+    ax = "srt:ConsolidationItemsAxis"
+    x = (_XBRL_HEAD + _ctx("c0", "2024-12-31") + _ctx("tr", "2024-12-31", ax, "co:TruckPartsAndOtherMember") +
+         _ctx("fs", "2024-12-31", ax, "co:FinancialServicesMember") +
+         _dur_ctx("d_tr", "2024-01-01", "2024-12-31", ax, "co:TruckPartsAndOtherMember") +
+         _dur_ctx("d_fs", "2024-01-01", "2024-12-31", ax, "co:FinancialServicesMember") +
+         _fact("Assets", "c0", 1000.0) + _fact("Assets", "tr", 480.0) + _fact("Assets", "fs", 520.0) +
+         _fact("AssetsCurrent", "tr", 300.0) + _fact("LiabilitiesCurrent", "tr", 120.0) +
+         _fact("Liabilities", "fs", 430.0) +
+         _dur_ctx("p_tr", "2024-01-01", "2024-12-31", "srt:ProductOrServiceAxis", "co:TruckPartsAndOtherMember") +
+         _fact("Revenues", "p_tr", 1100.0) + _fact("Revenues", "d_fs", 90.0) +   # income on another axis
+         _fact("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "d_tr", 140.0) +
+         _fact("InterestExpense", "d_tr", 5.0))
+    if with_liabilities:
+        x += _fact("Liabilities", "tr", 180.0)
+    return x + "</xbrl>"
+
+
+def test_finance_arm_reads_the_reported_industrial_column():
+    from atlas.data.xbrl_instance import parse_finance_arm
+    fa = parse_finance_arm(_paccar_xml(), "2024-12-31")
+    col = fa.industrial
+    assert col.member == "TruckPartsAndOtherMember" and fa.finance_member == "FinancialServicesMember"
+    assert (col.assets, col.liabilities, col.current_assets, col.current_liabilities) == (480.0, 180.0, 300.0, 120.0)
+    assert col.revenue == 1100.0 and col.ebit == 145.0 and "interest expense" in col.ebit_basis
+    assert fa.finance_assets == 520.0
+    assert parse_finance_arm(_paccar_xml(with_liabilities=False), "2024-12-31").industrial is None
+
+
+def test_finance_arm_extension_concept_with_standard_name_deere_style():
+    from atlas.data.xbrl_instance import parse_finance_arm
+    pax = "us-gaap:PledgedStatusAxis"
+    xml = (_XBRL_HEAD + _ctx("p", "2024-11-01", pax, "us-gaap:AssetPledgedAsCollateralWithRightMember") +
+           _ctx("n", "2024-11-01", pax, "us-gaap:AssetNotPledgedAsCollateralMember") +
+           _fact("NotesReceivableAndNetInvestmentInLeaseNet", "p", 5.7e9, prefix="co") +
+           _fact("NotesReceivableAndNetInvestmentInLeaseNet", "n", 43.6e9, prefix="co") + "</xbrl>")
+    assert parse_finance_arm(xml, "2024-11-01").receivables == pytest.approx(49.3e9)
+
+
+def test_altman_uses_reported_industrial_column_even_when_consolidated_is_unclassified():
+    from atlas.data.xbrl_instance import parse_finance_arm
+    cf = _altman_company()
+    del cf["facts"]["us-gaap"]["AssetsCurrent"], cf["facts"]["us-gaap"]["LiabilitiesCurrent"]
+    f = build_fundamentals(cf)                            # TA 1000, RE 400; unclassified consolidated sheet
+    fa = parse_finance_arm(_paccar_xml(), "2024-12-31")
+    z = altman_z(f, market_cap=900.0, sic="3711", is_financial=False, finance_arm=fa)
+    assert z.score is None and "unclassified" in z.note
+    zi = z.industrial
+    # X1 180/480, X2 400/480, X3 145/480, X4 900/180, X5 1100/480
+    expect = 1.2 * 180 / 480 + 1.4 * 400 / 480 + 3.3 * 145 / 480 + 0.6 * 900 / 180 + 1.0 * 1100 / 480
+    assert zi.score == pytest.approx(expect)
+    assert "Truck Parts And Other" in zi.note and "reported" in zi.note.lower()
+
+
+def test_report_shows_industrial_altman_when_consolidated_is_not_computable():
+    from atlas.core.models import Fact
+    from atlas.analysis.risk import build_risk_register
+    from atlas.data.xbrl_instance import parse_finance_arm
+    from atlas.reports.research_report import build_report
+    from tests.test_review_fixes import _research
+    cf = _altman_company()
+    del cf["facts"]["us-gaap"]["AssetsCurrent"], cf["facts"]["us-gaap"]["LiabilitiesCurrent"]
+    r = _research(cf)
+    r.finance_arm = parse_finance_arm(_paccar_xml(), str(r.fundamentals.latest_period().end))
+    r.market.market_cap = Fact(value=900.0, kind="market", source="test")
+    sec = next(s for s in build_report(r, build_risk_register(r)).sections if s.title == "Financial strength scores")
+    text = " ".join(sec.paragraphs)
+    assert "unclassified" in text and "Excluding the captive finance arm" in text and "Truck Parts And Other" in text
+
+
+def test_altman_explains_a_detected_arm_without_an_industrial_split():
+    from atlas.data.xbrl_instance import FinanceArm
+    cf = _altman_company()
+    del cf["facts"]["us-gaap"]["AssetsCurrent"], cf["facts"]["us-gaap"]["LiabilitiesCurrent"]
+    f = build_fundamentals(cf)
+    fa = FinanceArm(end=str(f.latest_period().end), receivables=300.0, leased_equipment=None,
+                    basis="NotesReceivableAndNetInvestmentInLeaseNet")
+    z = altman_z(f, market_cap=900.0, sic="3523", is_financial=False, finance_arm=fa)
+    assert z.score is None and z.industrial is None
+    assert "captive finance arm was detected" in z.note and "cannot be calculated" in z.note
+
+
+def test_altman_ebit_falls_back_to_pretax_plus_interest():
+    cf = _altman_company()
+    g = cf["facts"]["us-gaap"]
+    del g["OperatingIncomeLoss"]
+    g["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"] = {
+        "units": {"USD": [annual(2024, 130.0)]}}
+    g["InterestExpense"] = {"units": {"USD": [annual(2024, 20.0)]}}
+    z = altman_z(build_fundamentals(cf), market_cap=900.0, sic="3711", is_financial=False)
+    assert z.score == pytest.approx(3.395)                 # EBIT = 130 + 20 = 150, as in the worked example
+    assert "EBIT is calculated" in z.note and "Interest expense" in z.note

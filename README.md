@@ -188,10 +188,13 @@ market-dependent feature degrades to "unavailable" plus manual price entry, and 
 * **Yahoo's beta** needs a session token Yahoo often refuses (HTTP 401/429), especially from cloud or shared
   networks. It is only a cross-check: ATLAS keeps the last value retrieved (up to 30 days, dated) and waits 10
   minutes after a refusal before asking again.
-* **Altman Z excluding a finance arm** is an approximation: it assumes the loan book is funded with matched debt
-  and leaves the arm's income in EBIT and sales. It applies when finance receivables are at least 10% of assets.
-  Companies that tag their receivables only with custom tags (e.g. Deere) are not detected; Deere and PACCAR also
-  file unclassified balance sheets, so no Altman score can be computed for them.
+* **Altman Z excluding a finance arm.** When the 10-K's XBRL tags a separate industrial balance-sheet column
+  (e.g. PACCAR's Truck, Parts and Other), ATLAS scores that column as reported. That covers assets, liabilities,
+  the current split, revenue and pre-tax income; retained earnings and market value stay whole-company. Otherwise
+  the score is an approximation: it assumes the loan book is funded with matched debt and leaves the arm's income
+  in EBIT and sales. It applies when finance receivables are at least 10% of assets. Deere's finance arm is
+  detected, but Deere tags neither a consolidated nor an industrial current/non-current split. Working capital is
+  one of Altman's five inputs, so no Deere score is shown rather than one built on an invented split.
 * **Market data is unofficial** (Yahoo Finance) and unavailable in some networks. In the environment ATLAS
   was built and tested in, Yahoo was not reachable, so the live-quote path was tested only through its
   failure and manual-price handling. The backtest was tested with uploaded CSV prices.
