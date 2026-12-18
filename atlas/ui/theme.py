@@ -48,6 +48,13 @@ CSS = f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
 table.at-table th.ttm, table.at-table td.ttm {{ border-left: 1px solid {ACCENT_DEEP}; background: rgba(124,156,201,0.06); }}
+.at-guide {{ margin: .1rem 0 .5rem 1.1rem; padding: 0; color: {SILVER}; font-size: .88rem; line-height: 1.55; }}
+.at-guide li {{ margin-bottom: .3rem; }}
+.at-term {{ border: 1px solid {BORDER}; border-radius: 8px; padding: .8rem 1rem; margin-bottom: .6rem; background: {SURFACE}; }}
+.at-term .t {{ font-weight: 600; color: {TEXT}; }}
+.at-term .cat {{ float: right; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: {FAINT}; }}
+.at-term .d {{ color: {SILVER}; font-size: .9rem; margin-top: .3rem; line-height: 1.5; }}
+.at-term .f {{ font-family: {FONT_NUM}; color: {ACCENT}; font-size: .8rem; margin-top: .35rem; }}
 .at-kv {{ display:grid; grid-template-columns:1fr auto; gap:.3rem .9rem; font-size:.82rem; margin:.2rem 0 .6rem; }}
 .at-kv span {{ color:{MUTED}; }}
 .at-kv b {{ color:{TEXT}; font-weight:500; text-align:right; }}

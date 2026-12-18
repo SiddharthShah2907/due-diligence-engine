@@ -19,8 +19,8 @@ st.set_page_config(page_title="ATLAS — Investment Research", page_icon=":mater
 
 from atlas.ui import theme  # noqa: E402
 from atlas.ui.state import sidebar  # noqa: E402
-from atlas.ui.views import (backtest, company, diligence, financials, overview, portfolio, reports,  # noqa: E402
-                            risk, valuation)
+from atlas.ui.views import (backtest, company, diligence, financials, glossary, overview, portfolio,  # noqa: E402
+                            reports, risk, valuation)
 
 theme.register_plotly_template()
 st.logo(str(Path(__file__).parent / "assets" / "atlas_logo.svg"), size="large")
@@ -36,6 +36,7 @@ PAGES = {
     "Portfolio": st.Page(portfolio.render, title="Portfolio", icon=":material/folder_open:", url_path="portfolio"),
     "Backtesting": st.Page(backtest.render, title="Backtesting", icon=":material/show_chart:", url_path="backtesting"),
     "Research Reports": st.Page(reports.render, title="Research Reports", icon=":material/description:", url_path="reports"),
+    "Glossary": st.Page(glossary.render, title="Glossary", icon=":material/menu_book:", url_path="glossary"),
 }
 st.session_state["_pages"] = PAGES
 
@@ -44,6 +45,7 @@ nav = st.navigation({
     "Analysis": [PAGES[k] for k in ("Valuation", "Risk Intelligence")],
     "Portfolio": [PAGES[k] for k in ("Portfolio", "Backtesting")],
     "Output": [PAGES["Research Reports"]],
+    "Help": [PAGES["Glossary"]],
 })
 sidebar()
 with st.sidebar:

@@ -526,3 +526,31 @@ def test_rate_limiter_holds_under_concurrency():
     stamps.sort()
     gaps = [b - a for a, b in zip(stamps, stamps[1:])]
     assert len(stamps) == 40 and min(gaps) >= 0.05 - 0.005
+
+
+# --- Upgrade 9: glossary and page guides --------------------------------------------------------
+from atlas.core.glossary import GUIDES, all_terms, search  # noqa: E402
+from atlas.core.metrics import METRICS  # noqa: E402
+
+
+def test_glossary_covers_every_metric_and_key_terms():
+    names = {t.term for t in all_terms()}
+    assert {m.label for m in METRICS} <= names
+    for must in ("Enterprise value (EV)", "WACC", "Trailing twelve months (TTM)", "Terminal value", "Beta",
+                 "Piotroski F-score", "Altman Z-score", "Reverse DCF", "Provenance labels"):
+        assert must in names, must
+    assert all(t.definition for t in all_terms())
+
+
+def test_glossary_search_is_case_insensitive_and_ranks_names_first():
+    res = search("wacc")
+    assert res and res[0].term == "WACC"
+    assert search("TTM")[0].term == "Trailing twelve months (TTM)"
+    assert search("z''") or search("z″")
+    assert search("") == all_terms()
+    assert search("no-such-term-xyz") == []
+
+
+def test_every_analysis_page_has_a_guide():
+    for page in ("company", "financials", "diligence", "valuation", "risk", "portfolio", "backtesting", "reports"):
+        assert len(GUIDES[page]) >= 3, page

@@ -8,6 +8,7 @@ from typing import Iterable, Optional, Sequence
 import streamlit as st
 
 from ..core import fmt
+from ..core.glossary import GUIDES
 from ..core.models import Fact, Fundamentals
 
 KIND_TAG = {"reported": "Reported", "calculated": "Calc", "market": "Market", "user": "User", "assumption": "Assumption"}
@@ -29,9 +30,19 @@ def kind_tag(kind: str) -> str:
     return tag(KIND_TAG.get(kind, kind), kind)
 
 
+_GUIDE_FOR = {"Company Research": "company", "Financial Analysis": "financials", "Due Diligence": "diligence",
+              "Valuation": "valuation", "Risk Intelligence": "risk", "Portfolio": "portfolio",
+              "Backtesting": "backtesting", "Research Reports": "reports"}
+
+
 def page_header(eyebrow: str, title: str, subtitle: str = "") -> None:
     html(f'<div class="at-eyebrow">{e(eyebrow)}</div><div class="at-title">{e(title)}</div>'
          + (f'<div class="at-sub">{e(subtitle)}</div>' if subtitle else ""))
+    guide = GUIDES.get(_GUIDE_FOR.get(eyebrow, ""))
+    if guide:
+        with st.expander("How to read this page", icon=":material/help:"):
+            html('<ul class="at-guide">' + "".join(f"<li>{e(x)}</li>" for x in guide) + "</ul>"
+                 '<div class="at-small">Terms are defined on the Glossary page.</div>')
 
 
 def section(title: str, right: str = "") -> None:
