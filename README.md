@@ -81,15 +81,20 @@ Nothing about NIKE is illustrative or invented. Things worth seeing in the demo:
 
 | Page | What it does |
 |---|---|
-| **Overview** | Headline KPIs, improving / deteriorating trends, data sources and principles. |
-| **Company Research** | Profile (SIC sector, exchange, fiscal year, auditor), key reported figures with citations, revenue composition, recent filings, data notes. |
-| **Financial Analysis** | Income statement, balance sheet and cash flow (up to 15 fiscal years); 24 ratios in 7 groups with formulas; trend classification (least-squares slope against a noise band) and written interpretations; charts. |
+| **Overview** | Dashboard for the active company: eight headline figures with 8-year sparklines and year-on-year change chips, revenue and margin charts, trend highlights, top risks and a valuation snapshot (default DCF, multiples, Piotroski F-score, Altman Z). Modules, principles and data sources sit in an expander. |
+| **Company Research** | Profile (SIC sector, exchange, fiscal year, auditor), key reported figures with citations, revenue composition, five-year price chart against SPY with 10-K / 10-Q / material 8-K markers and 1M–5Y returns, recent filings, data notes. |
+| **Financial Analysis** | Income statement, balance sheet and cash flow (up to 15 fiscal years) plus a shaded **TTM** column built from 10-Qs (latest FY + current YTD − prior YTD); 24 ratios in 7 groups with formulas; trend classification (least-squares slope against a noise band) and written interpretations; charts. |
 | **Due Diligence** | 12-section report (business model → overall considerations). Each statement is typed as Fact, Calculation, Interpretation, Assumption or AI synthesis, with sources and explicit gaps. |
-| **Valuation** | DCF: editable 5–10 year projection, CAPM WACC builder or direct input, mid-year convention, WACC × g sensitivity, EV-to-equity bridge, assumption rationale. Comps: peers by SIC and revenue proximity (editable), EV/Revenue, EV/EBITDA, P/E, implied values, premium/discount explanation. Trading multiples. |
-| **Risk Intelligence** | Rule-based register: leverage, coverage, losses, margin decline, cash conversion, liquidity, working-capital anomalies, dilution, goodwill, customer concentration, going concern / material weakness, governance events from 8-Ks, and topics disclosed in the 10-K. Each risk has severity, evidence, implications and follow-up questions. Thresholds are documented on the Methodology tab. No composite score. |
+| **Valuation** | DCF: editable 5–10 year projection, CAPM WACC builder or direct input, mid-year convention, WACC × g sensitivity, EV-to-equity bridge, assumption rationale. Comps: peers by SIC and revenue proximity (editable), EV/Revenue, EV/EBITDA, P/E, implied values, premium/discount explanation. Trading multiples on fiscal-year and TTM figures. Beta is cross-checked against a regression on five years of monthly returns versus SPY (Blume-adjusted, R² and standard error shown; used when no vendor beta is available). A reverse DCF solves for the growth the current price implies, and Bear / Base / Bull scenarios with your own weights give a value range. **Download Excel model**: statements, ratios and the DCF as live formulas. |
+| **Risk Intelligence** | Rule-based register: leverage, coverage, losses, margin decline, cash conversion, liquidity, working-capital anomalies, dilution, goodwill, customer concentration, going concern / material weakness, governance events from 8-Ks, and topics disclosed in the 10-K. Each risk has severity, evidence, implications and follow-up questions. Thresholds are documented on the Methodology tab. No composite score. **Financial strength scores**: Piotroski F-score (each of the 9 tests shown with its inputs; untestable ones are counted as not assessable) and Altman Z / Z″ (components, zones, and not applicable to financial firms). |
 | **Portfolio** | Watchlist with tracked metrics, sector grouping, multi-company comparison, **mandate screen** (Growth / Quality / Value / PE / Defensive thresholds; pass / fail / n/a, no weighted score), change detection (new filings, restatements, metric moves) and hypothetical weights for backtesting. |
 | **Backtesting** | Portfolio backtest (drift between rebalances, turnover-based costs, benchmark, CAGR, vol, Sharpe, Sortino, max drawdown, beta, alpha, tracking error, information ratio); point-in-time fundamental screen; signal study (permutation tests); methodology and limitations. |
-| **Research Reports** | Executive summary, business overview, industry and comps, financial analysis, key ratios, valuation, thesis, bull and bear cases, key risks, outstanding questions and sources. Exports to PDF and Markdown. |
+| **Research Reports** | Executive summary, business overview, industry and comps, financial analysis, key ratios, valuation, thesis, bull and bear cases, key risks, outstanding questions and sources. Exports to PDF, Markdown and an Excel model with live DCF formulas. |
+| **Glossary** | 51 searchable definitions (metrics, valuation, scores, data terms) with formulas. Every page also has a "How to read this page" guide. |
+
+Navigation: the active company is kept in the URL (`?ticker=NKE`), so a page can be bookmarked or shared,
+and the sidebar lists recently viewed companies. Comps, backtests and watchlist additions load companies in
+parallel (six workers).
 
 ### Accuracy safeguards
 
@@ -174,8 +179,11 @@ market-dependent feature degrades to "unavailable" plus manual price entry, and 
   working-capital metrics are suppressed as not meaningful.
 * **XBRL tagging varies.** Company-specific extension concepts are not mapped, so some items show as
   unavailable even though they appear in the filing. Data notes flag the gaps ATLAS can detect.
-* **Annual data only.** Quarterly/TTM figures are not used in statements or valuation; the latest
-  10-Q's filing date is shown for monitoring only.
+* **TTM is a display column.** The DCF and the backtests use fiscal-year data; TTM appears in the
+  statements and trading multiples only. An item is left blank when its quarterly tags don't match the
+  annual concept or period length.
+* **Vendor beta** from Yahoo is intermittently unavailable; the regression beta is then used and labelled.
+* **Altman Z** treats captive-finance debt (e.g. Ford) like industrial debt, so it can overstate distress.
 * **Market data is unofficial** (Yahoo Finance) and unavailable in some networks. In the environment ATLAS
   was built and tested in, Yahoo was not reachable, so the live-quote path was tested only through its
   failure and manual-price handling. The backtest was tested with uploaded CSV prices.
@@ -189,14 +197,14 @@ market-dependent feature degrades to "unavailable" plus manual price entry, and 
 
 ## Next phase
 
-1. **Quarterly and TTM statements** from 10-Qs, with the same provenance model.
+1. **Quarterly statements** from 10-Qs (TTM is done), and a TTM-based DCF option.
 2. **IFRS concept map** for 20-F/40-F filers.
 3. **Licensed market data** (e.g. a paid quotes/fundamentals API) behind the existing `market.py` interface.
 4. **Segment-level analysis**: margin by segment and geographic mix over time from XBRL dimensions.
 5. **Scheduled monitoring**: a background job that refreshes the watchlist and emails a filing/metric
    digest.
 6. **Multi-user deployment**: authentication, per-user watchlists in a database, and shared research notes.
-7. **Model exports**: DCF and comps to Excel with live formulas.
+7. **Comps in the Excel export** (the DCF export with live formulas is done).
 
 ---
 
