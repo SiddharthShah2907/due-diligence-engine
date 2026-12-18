@@ -72,8 +72,25 @@ def fact_kpi(label: str, fact: Optional[Fact], formatter=fmt.money, sub: str = "
                kind=fact.kind, title=fact.citation())
 
 
+def _stmt_cell(fact: Optional[Fact], scale: float, extra_cls: str = "") -> str:
+    if fact is None:
+        return f'<td class="na {extra_cls}" title="Not reported for this period">—</td>'
+    v = fact.value
+    if fact.unit == "USD":
+        txt = f"{v / scale:,.0f}" if abs(v / scale) >= 10 else f"{v / scale:,.1f}"
+    elif fact.unit == "USD/shares":
+        txt = f"{v:,.2f}"
+    else:
+        txt = f"{v / 1e6:,.1f}"
+    if v < 0:
+        txt = f"({txt.lstrip('-')})"
+    cls = ("calc " if fact.kind == "calculated" else "") + extra_cls
+    mark = "†" if fact.kind == "calculated" else ""
+    return f'<td class="{cls}" title="{e(fact.citation())}">{txt}{mark}</td>'
+
+
 def statement_table(f: Fundamentals, rows: list[tuple[str, str, str]], n: int = 8, scale: float = 1e6,
-                    unit_label: str = "USD m") -> str:
+                    unit_label: str = "USD m", ttm=None, ttm_head: str = "TTM") -> str:
     """HTML statement table. rows = (item key, label, style) with style in {'', 'sub', 'total'}.
 
     Hovering a number shows its exact provenance (filing, XBRL concept, accession) or formula.
@@ -82,29 +99,17 @@ def statement_table(f: Fundamentals, rows: list[tuple[str, str, str]], n: int = 
     periods = f.periods[-n:]
     head = "".join(f"<th>{e(p.label)}<br><span style='font-weight:400;letter-spacing:0'>{e(p.end)}</span></th>"
                    for p in periods)
+    if ttm is not None:
+        head += (f"<th class='ttm' title='{e(ttm.label)}'>{e(ttm_head)}<br><span style='font-weight:400;letter-spacing:0'>"
+                 f"{e(ttm.end)}</span></th>")
     body = []
     for key, label, style in rows:
         series = f.items.get(key) or {}
-        if not any(p.end in series for p in periods):
+        if not any(p.end in series for p in periods) and not (ttm is not None and ttm.fact(key)):
             continue
-        cells = []
-        for p in periods:
-            fact = series.get(p.end)
-            if fact is None:
-                cells.append('<td class="na" title="Not reported for this period">—</td>')
-                continue
-            v = fact.value
-            if fact.unit == "USD":
-                txt = f"{v / scale:,.0f}" if abs(v / scale) >= 10 else f"{v / scale:,.1f}"
-            elif fact.unit == "USD/shares":
-                txt = f"{v:,.2f}"
-            else:
-                txt = f"{v / 1e6:,.1f}"
-            if v < 0:
-                txt = f"({txt.lstrip('-')})"
-            cls = "calc" if fact.kind == "calculated" else ""
-            mark = "†" if fact.kind == "calculated" else ""
-            cells.append(f'<td class="{cls}" title="{e(fact.citation())}">{txt}{mark}</td>')
+        cells = [_stmt_cell(series.get(p.end), scale) for p in periods]
+        if ttm is not None:
+            cells.append(_stmt_cell(ttm.fact(key), scale, "ttm"))
         body.append(f'<tr class="{e(style)}"><td>{e(label)}</td>{"".join(cells)}</tr>')
     if not body:
         return '<div class="at-empty">No data for this statement.</div>'

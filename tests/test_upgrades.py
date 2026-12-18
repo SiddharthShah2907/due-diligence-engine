@@ -274,3 +274,91 @@ def test_report_valuation_mentions_scenarios_and_reverse_dcf(simple_company):
     rep = build_report(r, build_risk_register(r), dcf_result=res)
     text = " ".join(next(s for s in rep.sections if s.title == "Valuation").paragraphs)
     assert "Scenarios" in text and "bear" in text and "Reverse DCF" in text
+
+
+# --- Upgrade 5: trailing twelve months ---------------------------------------------------------
+from atlas.core.ttm import build_ttm  # noqa: E402
+from tests.conftest import fact  # noqa: E402
+
+
+def _q(start, end, val, filed=None):
+    return fact(val, end, start=start, form="10-Q", filed=filed or "2025-11-01")
+
+
+def _ttm_company(with_q: bool = True, prior_start: str = "2024-01-01") -> dict:
+    c = {
+        "Revenues": [annual(2023, 900.0), annual(2024, 1000.0)],
+        "NetIncomeLoss": [annual(2023, 90.0), annual(2024, 100.0)],
+        "NetCashProvidedByUsedInOperatingActivities": [annual(2023, 120.0), annual(2024, 150.0)],
+        "PaymentsToAcquirePropertyPlantAndEquipment": [annual(2023, 40.0), annual(2024, 50.0)],
+        "Assets": [instant(2023, 2000.0), instant(2024, 2100.0)],
+        "CashAndCashEquivalentsAtCarryingValue": [instant(2024, 300.0)],
+    }
+    if with_q:
+        c["Revenues"] += [_q("2025-01-01", "2025-09-30", 820.0), _q(prior_start, "2024-09-30", 740.0)]
+        c["NetIncomeLoss"] += [_q("2025-01-01", "2025-09-30", 85.0), _q(prior_start, "2024-09-30", 70.0)]
+        c["NetCashProvidedByUsedInOperatingActivities"] += [_q("2025-01-01", "2025-09-30", 130.0),
+                                                            _q(prior_start, "2024-09-30", 100.0)]
+        c["PaymentsToAcquirePropertyPlantAndEquipment"] += [_q("2025-01-01", "2025-09-30", 45.0),
+                                                            _q(prior_start, "2024-09-30", 35.0)]
+        c["Assets"] += [fact(2300.0, "2025-09-30", form="10-Q", filed="2025-11-01")]
+        c["CashAndCashEquivalentsAtCarryingValue"] += [fact(350.0, "2025-09-30", form="10-Q", filed="2025-11-01")]
+    return companyfacts(c)
+
+
+def test_ttm_adds_ytd_and_removes_prior_ytd():
+    cf = _ttm_company()
+    t = build_ttm(cf, build_fundamentals(cf))
+    assert t is not None and t.end == "2025-09-30" and t.fy_end == "2024-12-31"
+    assert t.value("revenue") == pytest.approx(1000 + 820 - 740)
+    assert t.value("net_income") == pytest.approx(100 + 85 - 70)
+    assert t.value("fcf") == pytest.approx((150 + 130 - 100) - (50 + 45 - 35))
+    assert t.value("total_assets") == 2300.0 and t.value("cash") == 350.0
+    rev = t.items["revenue"]
+    assert rev.kind == "calculated" and "FY2024" in rev.formula and len(rev.inputs) == 3
+    assert "9 months" in t.label
+
+
+def test_no_ttm_without_a_10q_after_the_10k():
+    cf = _ttm_company(with_q=False)
+    assert build_ttm(cf, build_fundamentals(cf)) is None
+
+
+def test_ttm_skips_items_with_mismatched_ytd_lengths():
+    cf = _ttm_company(prior_start="2024-04-01")  # prior "YTD" is 6 months against a 9-month current YTD
+    t = build_ttm(cf, build_fundamentals(cf))
+    assert t is None or t.value("revenue") is None
+
+
+def test_ttm_respects_point_in_time():
+    cf = _ttm_company()
+    assert build_ttm(cf, build_fundamentals(cf, as_of="2025-10-01"), as_of="2025-10-01") is None
+
+
+def test_ttm_handles_52_53_week_quarter_ends():
+    c = {"Revenues": [fact(1000.0, "2025-12-31", start="2025-01-01"),
+                      _q("2026-01-01", "2026-10-02", 820.0, filed="2026-10-25"),
+                      _q("2025-01-01", "2025-09-26", 740.0, filed="2026-10-25")],
+         "NetIncomeLoss": [fact(100.0, "2025-12-31", start="2025-01-01")]}
+    cf = companyfacts(c)
+    t = build_ttm(cf, build_fundamentals(cf))
+    assert t is not None and t.value("revenue") == pytest.approx(1080.0)
+
+
+def test_ttm_multiples_use_ttm_flows_and_latest_balance_sheet():
+    from atlas.analysis.market_snapshot import build_market_snapshot, ttm_multiples
+    cf = _ttm_company()
+    cf["facts"]["us-gaap"]["LongTermDebtNoncurrent"] = {"units": {"USD": [
+        instant(2024, 400.0), fact(500.0, "2025-09-30", form="10-Q", filed="2025-11-01")]}}
+    f = build_fundamentals(cf)
+    t = build_ttm(cf, f)
+    snap = build_market_snapshot(f, None, manual_price=10.0)
+    snap.market_cap = type(snap.price)(value=2000.0, kind="market")
+    m = ttm_multiples(snap, t)
+    ev = 2000.0 + 500.0 - 350.0
+    assert m["ev"].value == pytest.approx(ev)
+    assert m["ev_revenue"].value == pytest.approx(ev / 1080.0)
+    assert m["pe"].value == pytest.approx(2000.0 / 115.0)
+    assert m["fcf_yield"].value == pytest.approx(120.0 / 2000.0)
+    assert m["ev_ebitda"] is None  # no D&A tagged, so no TTM EBITDA: never substituted
+    assert ttm_multiples(snap, None) == {}

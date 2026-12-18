@@ -8,7 +8,7 @@ from ...analysis.comps import COMP_METRICS, build_comps, find_peers
 from ...analysis.dcf import (SCENARIO_SHIFTS, DCFAssumptions, DCFError, WACCInputs, default_assumptions,
                              default_wacc_inputs, fade, implied_growth, probability_weighted, run_dcf, scenarios,
                              sensitivity)
-from ...analysis.market_snapshot import MULTIPLE_LABELS
+from ...analysis.market_snapshot import MULTIPLE_LABELS, ttm_multiples
 from ...config import SETTINGS
 from ...core import fmt
 from ...data.sec import get_sec_client
@@ -328,7 +328,25 @@ def _multiples_tab(r) -> None:
     c.kpi_grid(cards)
     for n in snap.notes:
         c.callout(n, "warn")
-    st.caption("Multiples use the latest fiscal-year financials (not trailing-twelve-month figures).")
+    tm = ttm_multiples(snap, r.ttm)
+    if tm:
+        c.section("Latest fiscal year vs trailing twelve months", r.ttm.label)
+        rows, classes = [], []
+        for k in ("ev_revenue", "ev_ebitda", "ev_ebit", "pe", "pb", "fcf_yield"):
+            a_, b_ = snap.multiples.get(k), tm.get(k)
+            show = (lambda x: fmt.pct(x.value) if x else "—") if k.endswith("yield") else (lambda x: fmt.mult(x.value) if x else "—")
+            rows.append([MULTIPLE_LABELS[k], show(a_), show(b_)])
+            classes.append(["", "", "calc" if b_ else "na"])
+        ev_t = tm.get("ev")
+        rows.append(["Enterprise value", fmt.money(snap.enterprise_value.value) if snap.enterprise_value else "—",
+                     fmt.money(ev_t.value) if ev_t else "—"])
+        classes.append(["", "", "calc" if ev_t else "na"])
+        c.html(c.simple_table(["Multiple", "Latest FY", "TTM"], rows, classes))
+        st.caption("TTM flows = latest fiscal year + year-to-date − prior year-to-date (10-Q). TTM EV uses debt and "
+                   "cash from the latest 10-Q balance sheet. Same market capitalisation in both columns.")
+    else:
+        st.caption("Multiples use the latest fiscal-year financials. No 10-Q has been filed since the latest annual "
+                   "report, so there is no trailing-twelve-month column.")
 
 
 def render() -> None:

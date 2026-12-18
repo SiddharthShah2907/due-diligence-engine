@@ -109,3 +109,37 @@ def build_market_snapshot(f: Fundamentals, quote: Optional[Quote] = None,
                                              formula="Dividends declared per share (latest FY) / Price")
                                         if dps is not None else None)
     return snap
+
+
+def ttm_multiples(snap: MarketSnapshot, ttm) -> dict[str, Optional[Fact]]:
+    """Multiples on trailing-twelve-month flows, with EV from the latest (10-Q) balance sheet.
+
+    Returns {} when there is no TTM set or no market capitalisation. Each value is None when an
+    input is missing or the denominator is not positive.
+    """
+    if ttm is None or snap.market_cap is None:
+        return {}
+    mc = snap.market_cap.value
+    out: dict[str, Optional[Fact]] = {}
+    debt, cash = ttm.value("total_debt"), ttm.value("cash")
+    ev = None
+    if debt is not None and cash is not None:
+        ev = mc + debt + (ttm.value("minority_interest") or 0.0) - cash - (ttm.value("st_investments") or 0.0)
+        out["ev"] = Fact(value=ev, kind=CALCULATED, formula=f"Market cap + debt + NCI − cash − ST investments "
+                                                            f"(balance sheet at {ttm.end})")
+    else:
+        out["ev"] = None
+
+    def mult(key: str, num: Optional[float], den: Optional[float], formula: str) -> None:
+        out[key] = (Fact(value=num / den, kind=CALCULATED, formula=formula)
+                    if num is not None and den is not None and den > 0 else None)
+
+    mult("ev_revenue", ev, ttm.value("revenue"), "EV / Revenue (TTM)")
+    mult("ev_ebitda", ev, ttm.value("ebitda"), "EV / EBITDA (TTM)")
+    mult("ev_ebit", ev, ttm.value("operating_income"), "EV / EBIT (TTM)")
+    mult("pe", mc, ttm.value("net_income"), "Market cap / Net income (TTM)")
+    mult("pb", mc, ttm.value("equity"), f"Market cap / Shareholders' equity ({ttm.end})")
+    fcf = ttm.value("fcf")
+    out["fcf_yield"] = Fact(value=fcf / mc, kind=CALCULATED, formula="Free cash flow (TTM) / Market cap") \
+        if fcf is not None and mc > 0 else None
+    return out

@@ -22,6 +22,7 @@ from ..core.concepts import is_financial_sic, sector_for_sic
 from ..core.fundamentals import build_fundamentals
 from ..core.metrics import MetricTable, Trend, all_trends, compute_metrics
 from ..core.models import Fundamentals
+from ..core.ttm import TTMSet, build_ttm
 from ..data.market import Quote, get_quote
 from ..data.sec import CompanyProfile, CompanyRef, DataUnavailable, SECClient, get_sec_client
 from ..data.xbrl_instance import RevenueComposition, revenue_composition
@@ -49,6 +50,7 @@ class CompanyResearch:
     revenue_mix: Optional[RevenueComposition] = None
     revenue_mix_error: str = ""
     manual_price: Optional[float] = None
+    ttm: Optional[TTMSet] = None
 
     @property
     def ticker(self) -> str:
@@ -87,6 +89,10 @@ def load_company(query: str, *, client: Optional[SECClient] = None, with_market:
         sector=sector_for_sic(profile.sic), is_financial=fin,
         governance=governance_signals(profile),
     )
+    try:
+        research.ttm = build_ttm(facts, fundamentals)
+    except Exception:  # TTM is a convenience view; never let it break research
+        log.exception("TTM build failed")
     if with_market:
         try:
             research.quote = get_quote(ref.ticker)

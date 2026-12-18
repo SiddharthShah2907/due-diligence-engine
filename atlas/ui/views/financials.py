@@ -43,18 +43,21 @@ def render() -> None:
         return
     n = st.select_slider("Years shown", options=[3, 5, 8, 10, 15], value=8)
 
+    if r.ttm is not None:
+        st.caption(f"Shaded column: {r.ttm.label} = latest fiscal year + current year-to-date − prior year-to-date, "
+                   "from 10-Q filings (balance sheet: latest 10-Q). Items without matching quarterly tags are left blank.")
     tabs = st.tabs(["Income statement", "Balance sheet", "Cash flow", "Ratios", "Trends & interpretation", "Charts"])
     with tabs[0]:
         c.provenance_legend()
-        c.html(c.statement_table(f, INCOME, n=n))
+        c.html(c.statement_table(f, INCOME, n=n, ttm=r.ttm))
         st.caption("Per-share rows in USD; share counts in millions. Negative values in parentheses.")
     with tabs[1]:
         c.provenance_legend()
-        c.html(c.statement_table(f, BALANCE, n=n))
+        c.html(c.statement_table(f, BALANCE, n=n, ttm=r.ttm, ttm_head="Latest Q"))
         st.caption("Total debt excludes operating lease liabilities. Debt components are shown so the build-up can be checked.")
     with tabs[2]:
         c.provenance_legend()
-        c.html(c.statement_table(f, CASHFLOW, n=n))
+        c.html(c.statement_table(f, CASHFLOW, n=n, ttm=r.ttm))
         st.caption("Outflows are shown as positive amounts, as tagged. FCF = cash from operations − capital expenditure.")
 
     with tabs[3]:
