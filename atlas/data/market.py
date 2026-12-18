@@ -16,16 +16,18 @@ import io
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Callable, Optional
 
 import pandas as pd
 
 from ..config import SETTINGS
-from .cache import CACHE
+from .cache import CACHE, DiskCache
 from .sec import DataUnavailable
 
 QUOTE_TTL = 15 * 60
 HISTORY_TTL = 12 * 3600
+VENDOR_BETA_TTL = 30 * 86400   # a last-good vendor beta is shown for up to 30 days, with its date
+REFUSAL_BACKOFF = 10 * 60      # after Yahoo refuses, don't ask again for 10 minutes
 
 
 @dataclass
@@ -38,6 +40,8 @@ class Quote:
     currency: str
     as_of: str
     source: str
+    beta_as_of: Optional[str] = None
+    beta_note: str = ""
 
     def to_dict(self) -> dict:
         return self.__dict__.copy()
@@ -54,6 +58,34 @@ def _finite(x) -> Optional[float]:
         return v if math.isfinite(v) else None
     except (TypeError, ValueError):
         return None
+
+
+def vendor_beta(sym: str, fetch_info: Callable[[], dict], cache: DiskCache = CACHE,
+                now: Optional[str] = None) -> tuple[Optional[float], Optional[str], str]:
+    """Yahoo's beta with a last-good copy: (beta, date retrieved, note).
+
+    Yahoo serves beta only from an endpoint that needs a session token ("crumb"), which it often
+    refuses (HTTP 401/429), notably from cloud and shared networks. A successful value is kept for
+    30 days and shown with its retrieval date; after a refusal Yahoo is not asked again for 10
+    minutes, so pages don't wait on a request that will fail.
+    """
+    now = now or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    fresh = None
+    if cache.get("vendor_beta_refused", "yahoo", REFUSAL_BACKOFF) is None:
+        try:
+            b = _finite((fetch_info() or {}).get("beta"))
+            fresh = b if b is not None and -2.0 < b < 5.0 else None
+        except Exception:
+            cache.set("vendor_beta_refused", "yahoo", {"at": now})
+        if fresh is not None:
+            cache.set("vendor_beta", sym, {"beta": fresh, "as_of": now})
+            return fresh, now, ""
+    last = cache.get("vendor_beta", sym, VENDOR_BETA_TTL)
+    refused = cache.get("vendor_beta_refused", "yahoo", REFUSAL_BACKOFF) is not None
+    why = "Yahoo refused the request for its beta" if refused else "Yahoo returned no beta"
+    if last:
+        return float(last["beta"]), last["as_of"], f"{why}; showing the value last retrieved {last['as_of']}."
+    return None, None, f"{why}."
 
 
 def get_quote(ticker: str) -> Quote:
@@ -75,22 +107,27 @@ def get_quote(ticker: str) -> Quote:
         mcap = _finite(getattr(fi, "market_cap", None)) if fi is not None else None
         shares = _finite(getattr(fi, "shares", None)) if fi is not None else None
         currency = str(getattr(fi, "currency", "USD") or "USD") if fi is not None else "USD"
-        beta = None
-        try:
+        info_box: dict = {}
+
+        def fetch_info() -> dict:
             info = t.info or {}
-            beta = _finite(info.get("beta"))
-            price = price or _finite(info.get("currentPrice") or info.get("regularMarketPrice"))
-            mcap = mcap or _finite(info.get("marketCap"))
-            shares = shares or _finite(info.get("sharesOutstanding"))
-        except Exception:
-            pass  # .info is the most rate-limited endpoint; fast_info alone is acceptable
+            if len(info) < 5:  # yfinance swallows Yahoo's 401 and returns a near-empty dict
+                raise DataUnavailable("Yahoo refused the quote-details request.")
+            info_box.update(info)
+            return info_box
+
+        beta, beta_as_of, beta_note = vendor_beta(sym, fetch_info)
+        if info_box:  # .info is the most rate-limited endpoint; fast_info alone is acceptable
+            price = price or _finite(info_box.get("currentPrice") or info_box.get("regularMarketPrice"))
+            mcap = mcap or _finite(info_box.get("marketCap"))
+            shares = shares or _finite(info_box.get("sharesOutstanding"))
     except Exception as exc:
         raise DataUnavailable(f"Market data provider error for {ticker}: {exc.__class__.__name__}. "
                               "Yahoo Finance may be rate-limiting; retry later or enter a price manually.") from exc
     if price is None:
         raise DataUnavailable(f"No market price available for {ticker} from Yahoo Finance.")
     q = Quote(ticker=ticker.upper(), price=price, market_cap=mcap, shares_outstanding=shares, beta=beta,
-              currency=currency, as_of=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+              beta_as_of=beta_as_of, beta_note=beta_note, currency=currency, as_of=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
               source="Yahoo Finance via yfinance (unofficial, delayed)")
     CACHE.set("quotes", sym, q.to_dict())
     return q

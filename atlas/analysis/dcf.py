@@ -330,18 +330,22 @@ def _avg_ratio(f: Fundamentals, num: str, den: str, years: int = 3, absolute: bo
 
 def default_wacc_inputs(f: Fundamentals, market_cap: Optional[float], beta: Optional[float],
                         beta_estimate: Optional["BetaEstimate"] = None) -> tuple[WACCInputs, dict[str, str]]:
-    """Default CAPM/WACC inputs. Beta priority: vendor beta, then a regression estimate from price
-    history (Blume-adjusted), then an assumed 1.0."""
+    """Default CAPM/WACC inputs. Beta priority: ATLAS's own regression on five years of monthly prices
+    (Blume-adjusted, reproducible from the price history), then a vendor beta, then an assumed 1.0.
+
+    The regression comes first because Yahoo's beta needs an authenticated endpoint that refuses
+    requests intermittently; the default valuation should not change with the vendor's availability."""
     why: dict[str, str] = {}
     w = WACCInputs()
     why["risk_free"] = "Assumption: approximate long-run US 10-year Treasury yield. Update to the current yield."
     why["equity_risk_premium"] = "Assumption: 5.0% mature-market equity risk premium (common practitioner range 4–6%)."
-    if beta is not None and 0.2 <= beta <= 3.0:
-        w.beta = beta
-        why["beta"] = "Market data: vendor-reported beta (historical regression vs. index)."
-    elif beta_estimate is not None and 0.2 <= beta_estimate.adjusted <= 3.0:
+    if beta_estimate is not None and 0.2 <= beta_estimate.adjusted <= 3.0:
         w.beta = beta_estimate.adjusted
         why["beta"] = f"Calculated: {beta_estimate.describe()} (regression on Yahoo Finance prices)."
+    elif beta is not None and 0.2 <= beta <= 3.0:
+        w.beta = beta
+        why["beta"] = ("Market data: vendor-reported beta (historical regression vs. index); used because a "
+                       "price-history regression was not available.")
     else:
         why["beta"] = "Assumption: beta of 1.0 (market average) — no vendor beta or price-history regression available."
     taxes = [effective_tax_rate(f, p) for p in f.periods[-3:]]

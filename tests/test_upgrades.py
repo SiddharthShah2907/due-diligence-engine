@@ -76,7 +76,7 @@ def test_beta_ignores_gaps_and_flat_benchmark():
     assert estimate_beta(s, flat) is None
 
 
-def test_wacc_uses_estimated_beta_when_vendor_beta_missing(simple_company):
+def test_wacc_prefers_reproducible_regression_beta_over_vendor(simple_company):
     from atlas.core.fundamentals import build_fundamentals
     f = build_fundamentals(simple_company)
     est = BetaEstimate(raw=1.3, adjusted=0.67 * 1.3 + 0.33, r2=0.41, std_err=0.18, n=60,
@@ -84,8 +84,10 @@ def test_wacc_uses_estimated_beta_when_vendor_beta_missing(simple_company):
     w, why = default_wacc_inputs(f, 1e10, None, est)
     assert w.beta == pytest.approx(est.adjusted)
     assert "regression" in why["beta"] and "R²" in why["beta"] and "60" in why["beta"]
-    w2, why2 = default_wacc_inputs(f, 1e10, 0.9, est)
-    assert w2.beta == 0.9 and "vendor" in why2["beta"]
+    w2, why2 = default_wacc_inputs(f, 1e10, 0.9, est)          # vendor beta present: regression still wins
+    assert w2.beta == pytest.approx(est.adjusted) and "regression" in why2["beta"]
+    w2b, why2b = default_wacc_inputs(f, 1e10, 0.9, None)       # no price history: vendor is the fallback
+    assert w2b.beta == 0.9 and "vendor" in why2b["beta"]
     w3, why3 = default_wacc_inputs(f, 1e10, None, None)
     assert w3.beta == 1.0 and "Assumption" in why3["beta"]
 
@@ -618,3 +620,31 @@ def test_as_entered_matches_valuation_widget_rounding(simple_company):
 def test_grid_columns_fill_rows_evenly():
     from atlas.ui.components import grid_columns
     assert [grid_columns(n) for n in (1, 3, 5, 6, 7, 8, 9, 10, 12)] == [1, 3, 5, 3, 4, 4, 3, 5, 4]
+
+
+# --- Yahoo vendor beta: keep the last good value, back off after a refusal ---------------------
+def test_vendor_beta_keeps_last_good_value_and_backs_off(tmp_path):
+    from atlas.data.cache import DiskCache
+    from atlas.data.market import vendor_beta
+    cache = DiskCache(tmp_path)
+    calls = []
+
+    def ok():
+        calls.append("ok")
+        return {"beta": 1.031}
+
+    def refused():
+        calls.append("refused")
+        raise RuntimeError("HTTP Error 401: Invalid Crumb")
+
+    b, as_of, note = vendor_beta("NKE", ok, cache=cache, now="2026-12-18")
+    assert b == 1.031 and as_of == "2026-12-18" and note == ""
+    b, as_of, note = vendor_beta("NKE", refused, cache=cache, now="2026-12-19")
+    assert b == 1.031 and as_of == "2026-12-18" and "last retrieved 2026-12-18" in note
+    n = len(calls)
+    vendor_beta("NKE", refused, cache=cache, now="2026-12-19")       # inside the back-off window
+    assert len(calls) == n                                           # Yahoo not asked again
+    b, as_of, note = vendor_beta("KO", refused, cache=cache, now="2026-12-19")
+    assert b is None and as_of is None and "refused" in note
+    b, *_ = vendor_beta("XYZ", lambda: {"beta": 41.0}, cache=cache, now="2026-12-19")
+    assert b is None                                                 # implausible values are not stored

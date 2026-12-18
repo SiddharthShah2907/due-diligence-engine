@@ -22,6 +22,8 @@ class MarketSnapshot:
     enterprise_value: Optional[Fact] = None
     multiples: dict[str, Optional[Fact]] = field(default_factory=dict)
     beta: Optional[float] = None
+    beta_as_of: Optional[str] = None
+    beta_note: str = ""
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -52,6 +54,8 @@ def build_market_snapshot(f: Fundamentals, quote: Optional[Quote] = None,
     elif quote is not None and quote.price:
         snap.price = Fact(value=quote.price, kind=MARKET, source=f"{quote.source}, {quote.as_of}", unit="USD")
         snap.beta = quote.beta
+        snap.beta_as_of = getattr(quote, "beta_as_of", None)
+        snap.beta_note = getattr(quote, "beta_note", "")
     if snap.price is None:
         snap.notes.append("No share price available: market capitalisation, EV and trading multiples are not shown.")
         return snap

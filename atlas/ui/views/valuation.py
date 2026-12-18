@@ -29,19 +29,22 @@ def _pct_input(col, label: str, key: str, default: float, lo: float, hi: float, 
     return v / 100.0
 
 
-def _beta_panel(est, pairs, msg: str, vendor_beta) -> None:
+def _beta_panel(est, pairs, msg: str, snap) -> None:
+    vendor_beta = snap.beta
     label = (f"Beta estimate · {est.adjusted:.2f} (R² {est.r2:.2f})" if est is not None else "Beta estimate · unavailable")
     vendor_ok = vendor_beta is not None and 0.2 <= vendor_beta <= 3.0
+    if vendor_beta is not None:
+        when = f", retrieved {snap.beta_as_of}" if snap.beta_as_of else ""
+        vendor_txt = f"Yahoo's beta (raw, 5-year monthly) is {vendor_beta:.2f}{when}."
+    else:
+        vendor_txt = f"Yahoo's beta is not available: {snap.beta_note or 'no market data.'}"
     with st.expander(label):
         if est is None:
-            fallback = f"the vendor beta of {vendor_beta:.2f}" if vendor_ok else "an assumed beta of 1.0"
+            fallback = f"Yahoo's beta of {vendor_beta:.2f}" if vendor_ok else "an assumed beta of 1.0"
             st.caption(f"{msg} The default WACC uses {fallback}; edit it above if you have a better figure.")
             return
-        if vendor_ok:
-            st.caption(f"The default WACC uses the vendor beta ({vendor_beta:.2f}). This independent regression is "
-                       f"shown as a cross-check.")
-        else:
-            st.caption("No usable vendor beta, so the default WACC uses the Blume-adjusted estimate below.")
+        st.caption("The default WACC uses the Blume-adjusted estimate below, calculated by ATLAS from price "
+                   f"history so it doesn't depend on Yahoo's beta being available. {vendor_txt}")
         rows = [("Raw beta (OLS slope)", f"{est.raw:.2f}"), ("Blume-adjusted", f"{est.adjusted:.2f}"),
                 ("Standard error", f"{est.std_err:.2f}"),
                 ("95% range (raw)", f"{est.raw - 1.96 * est.std_err:.2f} – {est.raw + 1.96 * est.std_err:.2f}"),
@@ -157,7 +160,7 @@ def _dcf_tab(r) -> None:
             if pfx + "beta" not in st.session_state:
                 st.session_state[pfx + "beta"] = round(w_default.beta, 2)
             beta = a.number_input("Beta", 0.0, 4.0, step=0.05, key=pfx + "beta", help=w_why["beta"])
-            _beta_panel(beta_est, beta_pairs, beta_msg, r.market.beta)
+            _beta_panel(beta_est, beta_pairs, beta_msg, r.market)
             kd = _pct_input(b, "Pre-tax cost of debt (%)", pfx + "kd", w_default.pre_tax_cost_of_debt, 0.0, 0.25,
                             w_why["pre_tax_cost_of_debt"])
             we = _pct_input(a, "Equity weight (%)", pfx + "we", w_default.equity_weight, 0.0, 1.0, w_why["equity_weight"], step=1.0)
