@@ -6,14 +6,16 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+
 try:  # optional .env support for local development
     from dotenv import load_dotenv
 
-    load_dotenv()
+    # The project-root .env, wherever the app is launched from. Variables already set in the
+    # environment (e.g. host secrets) take precedence over the file.
+    load_dotenv(ROOT / ".env", override=False)
 except Exception:  # pragma: no cover - dotenv is optional
     pass
-
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def _env(name: str, default: str = "") -> str:

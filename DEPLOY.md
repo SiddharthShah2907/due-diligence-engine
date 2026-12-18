@@ -11,7 +11,7 @@ cp .env.example .env        # set EDGAR_IDENTITY; API keys optional
 ./run_app.sh
 ```
 
-`run_app.sh` loads `.env`, then runs `streamlit run atlas/ui/app.py`. The entry point puts the repository
+`run_app.sh` runs `streamlit run atlas/ui/app.py`; the app reads `.env` from the repository root itself (environment variables take precedence). The entry point puts the repository
 root on `sys.path` itself, so `streamlit run atlas/ui/app.py` also works from the repository root without
 setting `PYTHONPATH`.
 
