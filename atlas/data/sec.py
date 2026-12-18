@@ -109,12 +109,81 @@ class CompanyProfile:
     category: str  # e.g. "Large accelerated filer"
     former_names: list[str] = field(default_factory=list)
     filings: list[FilingRef] = field(default_factory=list)
+    predecessor: Optional["Predecessor"] = None
 
     def latest(self, forms: tuple[str, ...]) -> Optional[FilingRef]:
         for f in self.filings:
             if f.form in forms:
                 return f
         return None
+
+
+@dataclass
+class Predecessor:
+    """The registrant a successor issuer replaced (e.g. a new holding company over the old parent)."""
+    cik: int
+    name: str
+    succession_date: str          # filing date of the successor's 8-K12B / 8-K12G3
+
+
+SUCCESSION_FORMS = ("8-K12B", "8-K12G3", "8-K12B/A", "8-K12G3/A")
+ANNUAL_FORMS = ("10-K", "10-K/A", "20-F", "40-F")
+
+
+def _name_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())[:6]
+
+
+def find_predecessor(profile: "CompanyProfile", lookup) -> Optional[Predecessor]:
+    """Predecessor of a successor issuer that has not yet filed its own annual report.
+
+    A successor files an 8-K12B (or 8-K12G3). Its first filings are often submitted under the old
+    registrant's accession prefix, which identifies the predecessor. A candidate is accepted only if it
+    files annual reports and its name starts like the successor's ("EXXON MOBIL CORP" for
+    "ExxonMobil Holdings Corp"), so a filing agent's prefix is never mistaken for one.
+    """
+    succession = [f for f in profile.filings if f.form in SUCCESSION_FORMS]
+    if not succession or any(f.form in ANNUAL_FORMS for f in profile.filings):
+        return None
+    counts: dict[int, int] = {}
+    for f in profile.filings:
+        try:
+            prefix = int(f.accession.split("-")[0])
+        except (ValueError, IndexError):
+            continue
+        if prefix != profile.cik:
+            counts[prefix] = counts.get(prefix, 0) + 1
+    for cand in sorted(counts, key=lambda k: -counts[k])[:5]:
+        try:
+            p = lookup(cand)
+        except Exception:
+            continue
+        if p and any(f.form in ANNUAL_FORMS for f in p.filings) and _name_key(p.name) == _name_key(profile.name):
+            return Predecessor(cik=cand, name=p.name, succession_date=min(f.filing_date for f in succession))
+    return None
+
+
+def _has_annual_facts(facts: dict) -> bool:
+    for concepts in (facts.get("facts") or {}).values():
+        for body in concepts.values():
+            for rows in (body.get("units") or {}).values():
+                if any(r.get("form") in ANNUAL_FORMS for r in rows):
+                    return True
+    return False
+
+
+def merge_companyfacts(predecessor: dict, successor: dict) -> dict:
+    """Successor facts plus the predecessor's history. Predecessor rows keep their own CIK (for citation
+    links); where both report a period, the later filing wins as usual."""
+    pred_cik = int(predecessor.get("cik") or 0)
+    out = {"cik": successor.get("cik"), "entityName": successor.get("entityName"), "facts": {}}
+    for src, tag in ((predecessor, pred_cik), (successor, None)):
+        for tax, concepts in (src.get("facts") or {}).items():
+            for concept, body in concepts.items():
+                dst = out["facts"].setdefault(tax, {}).setdefault(concept, {"label": body.get("label"), "units": {}})
+                for unit, rows in (body.get("units") or {}).items():
+                    dst["units"].setdefault(unit, []).extend(dict(r, cik=tag) if tag else r for r in rows)
+    return out
 
 
 class SECClient:
@@ -241,6 +310,14 @@ class SECClient:
 
     # -------------------------------------------------------------- company
     def profile(self, cik: int) -> CompanyProfile:
+        p = self._profile(cik)
+        pred = find_predecessor(p, self._profile)
+        if pred is not None:
+            p.predecessor = pred
+            p.filings = sorted(p.filings + self._profile(pred.cik).filings, key=lambda f: f.filing_date, reverse=True)
+        return p
+
+    def _profile(self, cik: int) -> CompanyProfile:
         d = self._get(f"{self.BASE_DATA}/submissions/CIK{cik:010d}.json", "submissions", DAY / 2)
         recent = d.get("filings", {}).get("recent", {})
         filings: list[FilingRef] = []
@@ -276,7 +353,18 @@ class SECClient:
         )
 
     def company_facts(self, cik: int) -> dict:
-        return self._get(f"{self.BASE_DATA}/api/xbrl/companyfacts/CIK{cik:010d}.json", "companyfacts", DAY / 2)
+        """companyfacts; for a successor issuer with no annual report yet, merged with its predecessor's."""
+        facts = self._get(f"{self.BASE_DATA}/api/xbrl/companyfacts/CIK{cik:010d}.json", "companyfacts", DAY / 2)
+        if _has_annual_facts(facts):
+            return facts
+        try:
+            pred = find_predecessor(self._profile(cik), self._profile)
+        except DataUnavailable:
+            pred = None
+        if pred is None:
+            return facts
+        old = self._get(f"{self.BASE_DATA}/api/xbrl/companyfacts/CIK{pred.cik:010d}.json", "companyfacts", DAY / 2)
+        return merge_companyfacts(old, facts)
 
     def frame(self, concept: str, period: str, unit: str = "USD", taxonomy: str = "us-gaap") -> list[dict]:
         """All filers' values for one concept/period, e.g. period='CY2025'. Cached 7 days."""

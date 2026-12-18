@@ -21,7 +21,7 @@ from ..analysis.market_snapshot import MarketSnapshot, build_market_snapshot
 from ..core.concepts import is_financial_sic, sector_for_sic
 from ..core.fundamentals import build_fundamentals
 from ..core.metrics import MetricTable, Trend, all_trends, compute_metrics
-from ..core.models import Fundamentals
+from ..core.models import DataNote, Fundamentals
 from ..core.ttm import TTMSet, build_ttm
 from ..data.market import Quote, get_quote
 from ..data.sec import CompanyProfile, CompanyRef, DataUnavailable, SECClient, get_sec_client
@@ -82,6 +82,12 @@ def load_company(query: str, *, client: Optional[SECClient] = None, with_market:
         raise DataUnavailable(f"{ref.ticker}: no XBRL financial data on SEC EDGAR ({exc}). "
                               "Typical for funds, recent IPOs, shells and some foreign issuers.") from exc
     fundamentals = build_fundamentals(facts)
+    if profile.predecessor is not None:
+        pr = profile.predecessor
+        fundamentals.notes.insert(0, DataNote(
+            "info", f"{profile.name} became the successor issuer to {pr.name} (CIK {pr.cik}) in an 8-K12B filed "
+                    f"{pr.succession_date}. Annual history comes from {pr.name}'s filings; later quarters from "
+                    f"{profile.name}'s."))
     metrics = compute_metrics(fundamentals)
     fin = is_financial_sic(profile.sic)
     research = CompanyResearch(

@@ -818,3 +818,43 @@ def test_dcf_ttm_base_moves_revenue_and_balance_sheet_only():
     t.items.pop("revenue")
     with pytest.raises(DCFError):
         ttm_base(base, t)
+
+
+# --- Successor registrants (e.g. a new holding company): use the predecessor's history ---------
+def _prof(cik, name, filings):
+    from atlas.data.sec import CompanyProfile, FilingRef
+    return CompanyProfile(cik=cik, name=name, tickers=[], exchanges=[], sic="2911", sic_description="",
+                          fiscal_year_end="1231", state_of_incorporation="", business_address="", website="",
+                          category="", filings=[FilingRef(form=fm, filing_date=d, report_date=d, accession=a,
+                                                          primary_document="x.htm", cik=cik) for fm, d, a in filings])
+
+
+def test_find_predecessor_from_successor_filing_and_accession_prefix():
+    from atlas.data.sec import find_predecessor
+    new = _prof(2115436, "ExxonMobil Holdings Corp", [
+        ("10-Q", "2026-11-02", "0002115436-26-000020"), ("10-Q", "2026-08-03", "0000034088-26-000093"),
+        ("8-K12B", "2026-07-01", "0001193125-26-291990")])
+    profiles = {34088: _prof(34088, "EXXON MOBIL CORP", [("10-K", "2026-02-20", "0000034088-26-000010")]),
+                1193125: _prof(1193125, "Donnelley Financial", [])}
+    pred = find_predecessor(new, profiles.__getitem__)
+    assert pred is not None and pred.cik == 34088 and pred.succession_date == "2026-07-01"
+    # No successor filing, or an unrelated name, or the registrant already files 10-Ks: no predecessor.
+    plain = _prof(2115436, "ExxonMobil Holdings Corp", [("10-Q", "2026-08-03", "0000034088-26-000093")])
+    assert find_predecessor(plain, profiles.__getitem__) is None
+    other = {34088: _prof(34088, "Acme Widgets Inc", [("10-K", "2026-02-20", "0000034088-26-000010")])}
+    assert find_predecessor(new, other.__getitem__) is None
+
+
+def test_merge_companyfacts_keeps_predecessor_history_and_its_cik():
+    from atlas.data.sec import merge_companyfacts
+    old = companyfacts({"Revenues": [annual(2024, 900.0), annual(2025, 1000.0)]}, cik=34088)
+    new = companyfacts({"Revenues": [_q("2026-01-01", "2026-09-30", 800.0),
+                                     _q("2025-01-01", "2025-09-30", 740.0)]}, cik=2115436)
+    m = merge_companyfacts(old, new)
+    assert m["cik"] == 2115436
+    rows = m["facts"]["us-gaap"]["Revenues"]["units"]["USD"]
+    assert len(rows) == 4 and {r.get("cik") for r in rows if r["form"] == "10-K"} == {34088}
+    f = build_fundamentals(m)
+    assert f.latest_period().label == "FY2025" and f.value("revenue") == 1000.0
+    assert f.fact("revenue").cik == 34088          # citation links to the predecessor's filing
+    assert build_ttm(m, f).value("revenue") == pytest.approx(1000 + 800 - 740)

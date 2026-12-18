@@ -141,7 +141,7 @@ def _extract_item(gaap_root: dict, item: LineItem, periods: list[FiscalPeriod], 
                 value=val, kind=REPORTED, concept=f"{item.taxonomy}:{concept}",
                 period_end=r.get("end", ""), period_start=r.get("start", ""),
                 form=r.get("form", ""), accession=r.get("accn", ""), filed=r.get("filed", ""),
-                unit=item.unit, cik=cik,
+                unit=item.unit, cik=int(r.get("cik") or cik),  # predecessor rows carry their own CIK
             )
             break
     return out

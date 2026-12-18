@@ -177,6 +177,10 @@ market-dependent feature degrades to "unavailable" plus manual price entry, and 
 * **Coverage**: US SEC filers only. Foreign private issuers filing IFRS 20-F/40-F are only partly covered,
   because the concept map is us-gaap. Banks and insurers get statements and returns, but leverage, EBITDA and
   working-capital metrics are suppressed as not meaningful.
+* **Successor registrants.** When a company re-registers under a new CIK (e.g. a new holding company, filed
+  as an 8-K12B) and has not yet filed a 10-K, ATLAS uses the predecessor's filings for annual history and
+  says so in the data notes. The predecessor is found from the successor's accession prefixes and must file
+  10-Ks under a matching name.
 * **XBRL tagging varies.** Company-specific extension concepts are not mapped, so some items show as
   unavailable even though they appear in the filing. Data notes flag the gaps ATLAS can detect.
 * **TTM coverage.** Items a company discloses only in its 10-K (e.g. the domestic/foreign pre-tax split, often
