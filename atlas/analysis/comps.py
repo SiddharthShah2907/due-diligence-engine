@@ -24,6 +24,7 @@ from typing import Optional
 from ..core.fundamentals import build_fundamentals
 from ..core.metrics import compute_metrics
 from ..core.models import Fundamentals
+from ..services.batch import load_many
 from ..data.market import get_quote
 from ..data.sec import DataUnavailable, SECClient
 from .market_snapshot import MarketSnapshot, build_market_snapshot
@@ -250,27 +251,27 @@ def explain_valuation(subject: CompRow, stats: dict) -> list[str]:
 
 
 def build_comps(client: SECClient, subject_ticker: str, subject_name: str, subject_f: Fundamentals,
-                subject_snap: MarketSnapshot, peer_tickers: list[str], with_market: bool = True) -> CompsResult:
+                subject_snap: MarketSnapshot, peer_tickers: list[str], with_market: bool = True,
+                workers: int = 6) -> CompsResult:
+    """Peers are loaded concurrently; every SEC request still passes the shared rate limiter."""
     rows = [_row_from(subject_ticker, subject_name, subject_f, subject_snap, subject=True)]
-    errors: list[str] = []
-    for t in peer_tickers:
-        try:
-            ref = client.resolve(t)
-            pf = build_fundamentals(client.company_facts(ref.cik))
-            if not pf.periods:
-                errors.append(f"{t}: no annual XBRL data.")
-                continue
-            quote, note = None, ""
-            if with_market:
-                try:
-                    quote = get_quote(ref.ticker)
-                except DataUnavailable as exc:
-                    note = str(exc)
-            rows.append(_row_from(ref.ticker, ref.name, pf, build_market_snapshot(pf, quote), market_note=note))
-        except DataUnavailable as exc:
-            errors.append(f"{t}: {exc}")
-        except Exception as exc:
-            errors.append(f"{t}: {exc.__class__.__name__}")
+
+    def peer_row(t: str) -> CompRow:
+        ref = client.resolve(t)
+        pf = build_fundamentals(client.company_facts(ref.cik))
+        if not pf.periods:
+            raise DataUnavailable("no annual XBRL data.")
+        quote, note = None, ""
+        if with_market:
+            try:
+                quote = get_quote(ref.ticker)
+            except DataUnavailable as exc:
+                note = str(exc)
+        return _row_from(ref.ticker, ref.name, pf, build_market_snapshot(pf, quote), market_note=note)
+
+    loaded, failed = load_many(peer_tickers, peer_row, workers=workers)
+    rows.extend(loaded.values())  # input order preserved
+    errors = [f"{t}: {msg}" for t, msg in failed.items()]
     stats = summarise(rows)
     shares = subject_snap.shares.value if subject_snap.shares else (
         subject_f.shares_outstanding.value if subject_f.shares_outstanding else None)

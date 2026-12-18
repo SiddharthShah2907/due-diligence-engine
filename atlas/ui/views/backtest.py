@@ -17,6 +17,7 @@ from ...data.sec import DataUnavailable, get_sec_client
 from ...services.watchlist import Watchlist
 from .. import charts, components as c
 from .. import theme as T
+from ...services.batch import load_many
 from ..state import active_ticker
 
 
@@ -28,13 +29,8 @@ def _prices(tickers: tuple[str, ...], start: str, end: str) -> pd.DataFrame:
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=8)
 def _facts(tickers: tuple[str, ...]) -> tuple[dict, list[str]]:
     client = get_sec_client()
-    out, errs = {}, []
-    for t in tickers:
-        try:
-            out[t] = client.company_facts(client.resolve(t).cik)
-        except DataUnavailable as exc:
-            errs.append(f"{t}: {exc}")
-    return out, errs
+    out, failed = load_many(list(tickers), lambda t: client.company_facts(client.resolve(t).cik))
+    return out, [f"{t}: {msg}" for t, msg in failed.items()]
 
 
 def _price_source(key: str, tickers: list[str], start: date, end: date):

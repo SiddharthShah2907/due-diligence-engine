@@ -473,3 +473,56 @@ def test_dcf_formulas_reference_the_input_cells(simple_company):
     ws.cell(row=names["WACC"], column=2).value = a.wacc + 0.01
     eq = ws.cell(row=names["Value per share ($)"], column=2).coordinate
     assert _evaluate(ws, eq, {}) < run_dcf(a).per_share
+
+
+# --- Upgrade 8: parallel, rate-limited loading ------------------------------------------------
+import threading as _threading  # noqa: E402
+import time as _time  # noqa: E402
+
+from atlas.data.sec import DataUnavailable, _RateLimiter  # noqa: E402
+from atlas.services.batch import load_many  # noqa: E402
+
+
+def test_load_many_preserves_order_and_captures_errors():
+    def loader(t):
+        _time.sleep(0.01 * (5 - len(t)))
+        if t == "BAD":
+            raise DataUnavailable("no XBRL data")
+        if t == "ERR":
+            raise ValueError("boom")
+        return t.lower()
+    done = []
+    res, errs = load_many(["AAA", "BAD", "B", "ERR", "CC"], loader, workers=4, on_done=lambda t, n, total: done.append(t))
+    assert list(res) == ["AAA", "B", "CC"] and res["B"] == "b"
+    assert errs == {"BAD": "no XBRL data", "ERR": "ValueError: boom"}
+    assert sorted(done) == sorted(["AAA", "BAD", "B", "ERR", "CC"])
+
+
+def test_load_many_runs_concurrently_and_dedupes():
+    calls = []
+    def loader(t):
+        calls.append(t)
+        _time.sleep(0.2)
+        return t
+    t0 = _time.monotonic()
+    res, _ = load_many(["A", "B", "C", "D", "E", "F", "A"], loader, workers=6)
+    assert _time.monotonic() - t0 < 0.6
+    assert list(res) == ["A", "B", "C", "D", "E", "F"] and sorted(calls) == ["A", "B", "C", "D", "E", "F"]
+
+
+def test_rate_limiter_holds_under_concurrency():
+    lim = _RateLimiter(20.0)
+    stamps, lock = [], _threading.Lock()
+    def worker():
+        for _ in range(5):
+            lim.wait()
+            with lock:
+                stamps.append(_time.monotonic())
+    threads = [_threading.Thread(target=worker) for _ in range(8)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    stamps.sort()
+    gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+    assert len(stamps) == 40 and min(gaps) >= 0.05 - 0.005

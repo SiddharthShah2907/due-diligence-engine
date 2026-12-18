@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -13,24 +15,28 @@ from ...data.sec import DataUnavailable
 from ...services.watchlist import Watchlist
 from .. import charts, components as c
 from .. import theme as T
+from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
+
+from ...services.batch import load_many
 from ..state import active_ticker, get_research, load_light
 
 
 def _load_many(tickers: list[str]) -> tuple[dict, list[str]]:
-    out, errs = {}, []
+    """Load companies concurrently (SEC requests stay within the shared rate limit)."""
     prog = st.progress(0.0, text="Loading companies from SEC EDGAR…") if len(tickers) > 2 else None
-    for i, t in enumerate(tickers):
-        try:
-            out[t] = load_light(t)
-        except DataUnavailable as exc:
-            errs.append(f"{t}: {exc}")
-        except Exception as exc:
-            errs.append(f"{t}: {exc.__class__.__name__}")
+    ctx = get_script_run_ctx()
+
+    def attach() -> None:  # lets cached loaders run in worker threads without context warnings
+        add_script_run_ctx(threading.current_thread(), ctx)
+
+    def done(t: str, n: int, total: int) -> None:
         if prog:
-            prog.progress((i + 1) / len(tickers), text=f"Loaded {t}")
+            prog.progress(n / total, text=f"Loaded {t} ({n}/{total})")
+
+    out, failed = load_many(tickers, load_light, on_done=done, thread_init=attach)
     if prog:
         prog.empty()
-    return out, errs
+    return out, [f"{t}: {msg}" for t, msg in failed.items()]
 
 
 def render() -> None:
@@ -40,14 +46,15 @@ def render() -> None:
     col1, col2, col3 = st.columns([2, 1, 1])
     add = col1.text_input("Add tickers (comma-separated)", placeholder="e.g. MSFT, KO, DECK", max_chars=200)
     if col2.button("Add to watchlist", use_container_width=True) and add:
-        for t in [x.strip().upper() for x in add.split(",") if x.strip()][:20]:
-            try:
-                r = load_light(t)
-                if wl.add(r.ticker, r.name, r.sector):
-                    wl.record(r)
-            except (DataUnavailable, ValueError) as exc:
-                st.warning(f"{t}: {exc}")
+        wanted = [x.strip().upper() for x in add.split(",") if x.strip()][:20]
+        loaded, errs = _load_many(wanted)
+        for r in loaded.values():
+            if wl.add(r.ticker, r.name, r.sector):
+                wl.record(r)
+        st.session_state["watchlist_add_errors"] = errs
         st.rerun()
+    for msg in st.session_state.pop("watchlist_add_errors", []):
+        st.warning(f"Not added — {msg}")
     if active_ticker() and active_ticker() not in wl.tickers():
         if col3.button(f"Add {active_ticker()}", use_container_width=True):
             r = get_research()
