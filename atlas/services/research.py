@@ -25,7 +25,7 @@ from ..core.models import Fundamentals
 from ..core.ttm import TTMSet, build_ttm
 from ..data.market import Quote, get_quote
 from ..data.sec import CompanyProfile, CompanyRef, DataUnavailable, SECClient, get_sec_client
-from ..data.xbrl_instance import RevenueComposition, revenue_composition
+from ..data.xbrl_instance import FinanceArm, RevenueComposition, finance_arm, revenue_composition
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +51,7 @@ class CompanyResearch:
     revenue_mix_error: str = ""
     manual_price: Optional[float] = None
     ttm: Optional[TTMSet] = None
+    finance_arm: Optional[FinanceArm] = None   # captive finance arm, from the 10-K instance
 
     @property
     def ticker(self) -> str:
@@ -126,4 +127,9 @@ def load_company(query: str, *, client: Optional[SECClient] = None, with_market:
             except Exception as exc:
                 log.exception("revenue composition failed")
                 research.revenue_mix_error = f"XBRL instance could not be parsed ({exc.__class__.__name__})."
+            if not fin:
+                try:  # same cached instance; used to show Altman Z with a captive finance arm removed
+                    research.finance_arm = finance_arm(client, filing)
+                except Exception:
+                    log.exception("finance arm parse failed")
     return research

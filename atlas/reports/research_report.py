@@ -93,19 +93,24 @@ def _scores_section(research) -> ReportSection:
     snap = research.market
     pf = piotroski(f)
     mc = snap.market_cap.value if snap is not None and snap.market_cap else None
-    z = altman_z(f, mc, research.profile.sic if research.profile else None, research.is_financial)
+    z = altman_z(f, mc, research.profile.sic if research.profile else None, research.is_financial,
+                 finance_arm=research.finance_arm)
     sec = ReportSection("Financial strength scores")
     sec.paragraphs.append(f"Piotroski F-score {pf.summary} for {pf.period_label} (tests passed / tests assessable). "
                           + pf.reading)
     if z.score is not None:
         sec.paragraphs.append(f"Altman {z.model}-score {z.score:.2f} for {z.period_label}: {z.zone} zone "
                               f"({z.thresholds}). " + (z.note or ""))
+        if z.industrial is not None:
+            sec.paragraphs.append(f"Excluding the captive finance arm, the Altman {z.model}-score is "
+                                  f"{z.industrial.score:.2f} ({z.industrial.zone} zone). " + z.industrial.note)
     else:
         sec.paragraphs.append(f"Altman {z.model}-score: {z.note}")
     sec.table = [["Piotroski test", "Rule", "Result", "Values (this year vs comparison)"]] + [
         [t.name, t.rule, "Pass" if t.result else ("Fail" if t.result is False else "n/a"), t.detail] for t in pf.tests]
     sec.note = ("Piotroski (2000) and Altman (1968; Z″ 1995) as published. Scores summarise reported statements; they "
-                "are screens, not forecasts. Companies with large lending subsidiaries score low on Altman by construction.")
+                "are screens, not forecasts. Companies with large lending subsidiaries score low on Altman by construction; "
+                "the score excluding the finance arm is an approximation that assumes matched debt funding.")
     return sec
 
 

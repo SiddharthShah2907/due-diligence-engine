@@ -16,13 +16,17 @@ Both follow their original papers so results can be checked by hand:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from ..core.fmt import money
 from ..core.models import FiscalPeriod, Fundamentals
 
 
 # --------------------------------------------------------------------------------------------- Piotroski
+
+if TYPE_CHECKING:
+    from ..data.xbrl_instance import FinanceArm
+
 
 @dataclass
 class ScoreTest:
@@ -160,6 +164,7 @@ class AltmanResult:
     components: list[ZComponent] = field(default_factory=list)
     note: str = ""
     liabilities_derived: bool = False
+    industrial: Optional["AltmanResult"] = None   # same model with a captive finance arm removed
 
     @property
     def zone(self) -> Optional[str]:
@@ -185,7 +190,14 @@ def is_manufacturer(sic: Optional[str]) -> bool:
         return False
 
 
-def altman_z(f: Fundamentals, market_cap: Optional[float], sic: Optional[str], is_financial: bool) -> AltmanResult:
+# A finance arm is removed only when it is material: finance receivables >= 10% of total assets and
+# receivables plus leased equipment >= 15%. Below that the consolidated score is not distorted much.
+FIN_ARM_RECEIVABLES_MIN = 0.10
+FIN_ARM_TOTAL_MIN = 0.15
+
+
+def altman_z(f: Fundamentals, market_cap: Optional[float], sic: Optional[str], is_financial: bool,
+             finance_arm: Optional["FinanceArm"] = None) -> AltmanResult:
     p = f.latest_period()
     manuf = is_manufacturer(sic)
     out = AltmanResult(model="Z" if manuf else "Z″", period_label=p.label if p else "—")
@@ -212,6 +224,9 @@ def altman_z(f: Fundamentals, market_cap: Optional[float], sic: Optional[str], i
     missing = [k for k, x in needed.items() if x is None]
     if missing:
         out.note = "Not computed: " + ", ".join(missing) + " not reported for " + p.label + "."
+        if ca is None and cl is None and ta is not None:
+            out.note += (" The balance sheet is unclassified (no current / non-current split), as is common for "
+                         "companies with a large finance arm; Altman's working-capital ratio needs that split.")
         return out
     if ta <= 0 or tl <= 0:
         out.note = "Not computed: total assets or total liabilities are not positive."
@@ -236,4 +251,45 @@ def altman_z(f: Fundamentals, market_cap: Optional[float], sic: Optional[str], i
     out.score = sum(cmp.contribution for cmp in out.components)
     if out.liabilities_derived:
         out.note = "Total liabilities not reported; derived as total assets − equity − non-controlling interest."
+    if finance_arm is not None and finance_arm.end == str(p.end):
+        out.industrial = _industrial_only(out, finance_arm, manuf, ta, tl, ca - cl, re_, ebit, rev, eq, market_cap)
+    return out
+
+
+def _industrial_only(base: AltmanResult, fa: "FinanceArm", manuf: bool, ta: float, tl: float, wc: float,
+                     re_: float, ebit: float, rev: Optional[float], eq: Optional[float],
+                     market_cap: Optional[float]) -> Optional[AltmanResult]:
+    """The same Z model with a captive finance arm taken out of the balance sheet.
+
+    Captive lenders fund their loan books with debt of matching size and maturity, so the finance
+    arm's receivables and leased equipment are removed from total assets and the same amount from
+    total liabilities. Working capital is unchanged under that assumption (equal amounts leave current
+    assets and current liabilities). EBIT, sales and retained earnings still include the finance arm.
+    """
+    if fa.receivables < FIN_ARM_RECEIVABLES_MIN * ta or fa.total < FIN_ARM_TOTAL_MIN * ta:
+        return None
+    ta2, tl2 = ta - fa.total, tl - fa.total
+    if ta2 <= 0 or tl2 <= 0:
+        return None
+    out = AltmanResult(model=base.model, period_label=base.period_label)
+    x1 = ZComponent("Working capital / total assets", "(current assets − current liabilities) / industrial assets",
+                    wc / ta2, 1.2 if manuf else 6.56)
+    x2 = ZComponent("Retained earnings / total assets", "retained earnings / industrial assets", re_ / ta2,
+                    1.4 if manuf else 3.26)
+    x3 = ZComponent("EBIT / total assets", "operating income / industrial assets", ebit / ta2, 3.3 if manuf else 6.72)
+    if manuf:
+        out.components = [x1, x2, x3,
+                          ZComponent("Market value of equity / total liabilities",
+                                     "market capitalisation / industrial liabilities", market_cap / tl2, 0.6),
+                          ZComponent("Sales / total assets", "revenue / industrial assets", rev / ta2, 1.0)]
+    else:
+        out.components = [x1, x2, x3, ZComponent("Book equity / total liabilities",
+                                                 "shareholders' equity / industrial liabilities", eq / tl2, 1.05)]
+    out.score = sum(cmp.contribution for cmp in out.components)
+    lease = f" and {money(fa.leased_equipment)} of equipment on operating lease" if fa.leased_equipment else ""
+    out.note = (f"Finance arm removed: {money(fa.receivables)} of finance receivables{lease} "
+                f"({fa.total / ta:.0%} of total assets) taken out of assets, and the same amount out of liabilities, "
+                "assuming the loan book is funded with matched debt (captive lenders' stated policy). Working capital "
+                "is unchanged under that assumption; EBIT, sales and retained earnings still include the finance arm. "
+                f"Source: {fa.basis}.")
     return out

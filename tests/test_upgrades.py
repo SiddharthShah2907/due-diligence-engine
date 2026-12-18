@@ -185,6 +185,10 @@ def test_altman_zones_and_missing_inputs():
     del cf["facts"]["us-gaap"]["RetainedEarningsAccumulatedDeficit"]
     z = altman_z(build_fundamentals(cf), market_cap=900.0, sic="3711", is_financial=False)
     assert z.score is None and "retained earnings" in z.note.lower()
+    cf2 = _altman_company()
+    del cf2["facts"]["us-gaap"]["AssetsCurrent"], cf2["facts"]["us-gaap"]["LiabilitiesCurrent"]
+    z2 = altman_z(build_fundamentals(cf2), market_cap=900.0, sic="3711", is_financial=False)
+    assert z2.score is None and "unclassified" in z2.note
 
 
 def test_report_includes_financial_strength_scores():
@@ -648,3 +652,89 @@ def test_vendor_beta_keeps_last_good_value_and_backs_off(tmp_path):
     assert b is None and as_of is None and "refused" in note
     b, *_ = vendor_beta("XYZ", lambda: {"beta": 41.0}, cache=cache, now="2026-12-19")
     assert b is None                                                 # implausible values are not stored
+
+
+# --- Altman Z with a captive finance arm removed -----------------------------------------------
+_XBRL_HEAD = ('<xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:us-gaap="http://fasb.org/us-gaap/2024" '
+              'xmlns:xbrldi="http://xbrl.org/2006/xbrldi" xmlns:co="http://example.com/co">')
+
+
+def _ctx(cid, end, axis=None, member=None):
+    seg = (f'<segment><xbrldi:explicitMember dimension="{axis}">{member}</xbrldi:explicitMember></segment>'
+           if axis else "")
+    return f'<context id="{cid}"><entity><identifier>1</identifier>{seg}</entity><period><instant>{end}</instant></period></context>'
+
+
+def _fact(name, cid, val, prefix="us-gaap"):
+    return f'<{prefix}:{name} contextRef="{cid}" unitRef="usd" decimals="-6">{val}</{prefix}:{name}>'
+
+
+def test_finance_arm_consolidated_tags_ford_style():
+    from atlas.data.xbrl_instance import parse_finance_arm
+    xml = (_XBRL_HEAD + _ctx("c0", "2024-12-31") + _ctx("old", "2023-12-31") +
+           _fact("NotesAndLoansReceivableNetCurrent", "c0", 49e9) + _fact("NotesAndLoansReceivableNetNoncurrent", "c0", 61e9) +
+           _fact("NotesAndLoansReceivableNetCurrent", "old", 1.0) +
+           _fact("PropertySubjectToOrAvailableForOperatingLeaseNet", "c0", 28e9) + "</xbrl>")
+    fa = parse_finance_arm(xml, "2024-12-31")
+    assert fa.receivables == 110e9 and fa.leased_equipment == 28e9 and fa.total == 138e9
+    assert "NotesAndLoansReceivableNetCurrent" in fa.basis and fa.end == "2024-12-31"
+
+
+def test_finance_arm_segment_member_gm_style_and_pledged_split_deere_style():
+    from atlas.data.xbrl_instance import parse_finance_arm
+    axis = "srt:ConsolidationItemsAxis"
+    gm = (_XBRL_HEAD + _ctx("c0", "2024-12-31") + _ctx("fin", "2024-12-31", axis, "co:GmFinancialMember") +
+          _ctx("auto", "2024-12-31", axis, "co:AutomotiveMember") +
+          _fact("NotesAndLoansReceivableNetCurrent", "fin", 45e9) + _fact("NotesAndLoansReceivableNetNoncurrent", "fin", 44e9) +
+          _fact("NotesAndLoansReceivableNetCurrent", "auto", 3e9) +
+          _fact("PropertySubjectToOrAvailableForOperatingLeaseNet", "c0", 34e9) + "</xbrl>")
+    fa = parse_finance_arm(gm, "2024-12-31")
+    assert fa.receivables == 89e9 and fa.total == 123e9 and "GmFinancial" in fa.basis
+    gm2 = gm.replace("srt:ConsolidationItemsAxis", "co:BusinessGroupAxis")     # GM's own axis name
+    assert parse_finance_arm(gm2, "2024-12-31").receivables == 89e9
+    pax = "us-gaap:PledgedStatusAxis"
+    de = (_XBRL_HEAD + _ctx("c0", "2024-11-01") + _ctx("p", "2024-11-01", pax, "us-gaap:AssetPledgedAsCollateralWithRightMember") +
+          _ctx("n", "2024-11-01", pax, "us-gaap:AssetNotPledgedAsCollateralMember") +
+          _fact("NotesReceivableAndNetInvestmentInLeaseNet", "p", 5.7e9) +
+          _fact("NotesReceivableAndNetInvestmentInLeaseNet", "n", 43.6e9) + "</xbrl>")
+    fa = parse_finance_arm(de, "2024-11-01")
+    assert fa.receivables == pytest.approx(49.3e9) and fa.leased_equipment is None
+
+
+def test_finance_arm_ignores_lessors_without_finance_receivables():
+    from atlas.data.xbrl_instance import parse_finance_arm
+    xml = (_XBRL_HEAD + _ctx("c0", "2024-12-31") +
+           _fact("PropertySubjectToOrAvailableForOperatingLeaseNet", "c0", 9e9) + "</xbrl>")
+    assert parse_finance_arm(xml, "2024-12-31") is None
+
+
+def test_altman_industrial_only_removes_finance_assets_and_matched_debt():
+    from atlas.data.xbrl_instance import FinanceArm
+    f = build_fundamentals(_altman_company())        # TA 1000, TL 600, CA 500, CL 300, RE 400, EBIT 150, Rev 1200
+    fa = FinanceArm(end=str(f.latest_period().end), receivables=300.0, leased_equipment=100.0, basis="test")
+    z = altman_z(f, market_cap=900.0, sic="3711", is_financial=False, finance_arm=fa)
+    assert z.score == pytest.approx(3.395)                       # consolidated score unchanged
+    adj = z.industrial
+    # TA' 600, TL' 200: X1 .2/.6, X2 400/600, X3 150/600, X4 900/200, X5 1200/600
+    expect = 1.2 * 200 / 600 + 1.4 * 400 / 600 + 3.3 * 150 / 600 + 0.6 * 900 / 200 + 1.0 * 1200 / 600
+    assert adj.score == pytest.approx(expect) and adj.zone == "Safe"
+    assert "matched" in adj.note.lower()
+    small = FinanceArm(end=fa.end, receivables=50.0, leased_equipment=None, basis="test")   # 5% of assets
+    assert altman_z(f, 900.0, "3711", False, finance_arm=small).industrial is None
+    stale = FinanceArm(end="2019-12-31", receivables=300.0, leased_equipment=100.0, basis="test")
+    assert altman_z(f, 900.0, "3711", False, finance_arm=stale).industrial is None
+
+
+def test_report_shows_altman_excluding_finance_arm():
+    from atlas.core.models import Fact
+    from atlas.analysis.risk import build_risk_register
+    from atlas.data.xbrl_instance import FinanceArm
+    from atlas.reports.research_report import build_report
+    from tests.test_review_fixes import _research
+    r = _research(_altman_company())
+    r.finance_arm = FinanceArm(end=str(r.fundamentals.latest_period().end), receivables=300.0,
+                               leased_equipment=100.0, basis="NotesAndLoansReceivableNetCurrent")
+    r.market.market_cap = Fact(value=900.0, kind="market", source="test")
+    sec = next(s for s in build_report(r, build_risk_register(r)).sections if s.title == "Financial strength scores")
+    text = " ".join(sec.paragraphs)
+    assert "Excluding the captive finance arm" in text and "matched debt" in text

@@ -65,9 +65,12 @@ def _valuation_snapshot(r) -> None:
     rows += [["EV / EBITDA", fmt.mult(snap.multiple("ev_ebitda"))], ["P / E", fmt.mult(snap.multiple("pe"))],
              ["FCF yield", fmt.pct(snap.multiple("fcf_yield"))]]
     pf = piotroski(f)
-    z = altman_z(f, snap.market_cap.value if snap.market_cap else None, r.profile.sic, r.is_financial)
+    z = altman_z(f, snap.market_cap.value if snap.market_cap else None, r.profile.sic, r.is_financial,
+                 finance_arm=r.finance_arm)
     rows += [["Piotroski F-score", pf.summary],
              [f"Altman {z.model}-score", f"{z.score:.2f} ({z.zone})" if z.score is not None else "n/a"]]
+    if z.industrial is not None:
+        rows.append(["Altman excl. finance arm", f"{z.industrial.score:.2f} ({z.industrial.zone})"])
     c.html('<div class="at-kv roomy">' + "".join(f"<span>{c.e(k)}</span><b class='at-num'>{c.e(v)}</b>" for k, v in rows)
            + "</div>")
 

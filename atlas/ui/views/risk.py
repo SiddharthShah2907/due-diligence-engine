@@ -38,14 +38,16 @@ def _scores(r) -> None:
     f = r.fundamentals
     pf = piotroski(f)
     mc = r.market.market_cap.value if r.market.market_cap else None
-    z = altman_z(f, mc, r.profile.sic, r.is_financial)
+    z = altman_z(f, mc, r.profile.sic, r.is_financial,
+                 finance_arm=r.finance_arm)
     z_val = f"{z.score:.2f}" if z.score is not None else "—"
     c.kpi_grid([
         c.kpi("Piotroski F-score", pf.summary, f"Tests passed / assessable · {pf.period_label}"),
         c.kpi(f"Altman {z.model}-score", z_val, f"{z.zone} zone" if z.zone else "Not computed"),
         c.kpi("Altman model", "Original Z" if z.model == "Z" else "Z″ (non-manufacturer)",
               "SIC 2000–3999 = manufacturer" if z.model == "Z" else "Book equity; no sales term"),
-    ])
+    ] + ([c.kpi("Altman excl. finance arm", f"{z.industrial.score:.2f}",
+                f"{z.industrial.zone} zone · approximation", "calculated")] if z.industrial else []))
     left, right = st.columns([1.25, 1], gap="large")
     with left:
         c.section("Piotroski F-score", pf.period_label)
@@ -65,16 +67,30 @@ def _scores(r) -> None:
         if z.score is None:
             c.callout(z.note, "warn")
         else:
-            rows = [[cmp.name, f"{cmp.value:.3f}", f"× {cmp.weight:g}", f"{cmp.contribution:.2f}"] for cmp in z.components]
-            rows.append(["Score", "", "", f"{z.score:.2f}"])
-            classes = [["wrap", "", "na", ""]] * len(z.components) + [["", "", "", _ZONE_KIND[z.zone]]]
-            c.html(c.simple_table(["Component", "Ratio", "Weight", "Contribution"], rows, classes))
-            c.callout(z.thresholds, _ZONE_KIND[z.zone], f"{z.zone} zone.")
+            zi = z.industrial
+            if zi is None:
+                rows = [[cmp.name, f"{cmp.value:.3f}", f"× {cmp.weight:g}", f"{cmp.contribution:.2f}"]
+                        for cmp in z.components]
+                rows.append(["Score", "", "", f"{z.score:.2f}"])
+                classes = [["wrap", "", "na", ""]] * len(z.components) + [["", "", "", _ZONE_KIND[z.zone]]]
+                c.html(c.simple_table(["Component", "Ratio", "Weight", "Contribution"], rows, classes))
+            else:
+                rows = [[a.name, f"× {a.weight:g}", f"{a.value:.3f}", f"{b.value:.3f}"]
+                        for a, b in zip(z.components, zi.components)]
+                rows.append(["Score (Σ weight × ratio)", "", f"{z.score:.2f}", f"{zi.score:.2f}"])
+                classes = ([["wrap", "na", "", ""]] * len(z.components) +
+                           [["", "", _ZONE_KIND[z.zone], _ZONE_KIND[zi.zone]]])
+                c.html(c.simple_table(["Component", "Weight", "Reported", "Excl. arm"], rows, classes))
+            c.callout(z.thresholds, _ZONE_KIND[z.zone], f"{z.zone} zone as reported.")
+            if zi is not None:
+                c.callout(zi.note, _ZONE_KIND[zi.zone], f"{zi.zone} zone excluding the finance arm.")
             if z.note:
                 st.caption(z.note)
         st.caption("Altman (1968) original Z for public manufacturers; Z″ (1995) for other companies. Calibrated on "
-                   "US industrial firms; companies with large lending arms (e.g. captive auto finance) score low by "
-                   "construction. A screen, not a forecast of default.")
+                   "US industrial firms. A large lending arm (e.g. captive auto finance) pulls the reported score down "
+                   "by construction, so when the 10-K shows finance receivables of at least 10% of assets (and, with "
+                   "leased equipment, 15%) ATLAS also shows the score with the finance arm removed. A screen, not a "
+                   "forecast of default.")
 
 
 def render() -> None:

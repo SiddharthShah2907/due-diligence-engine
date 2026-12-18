@@ -76,7 +76,9 @@ _TERMS: tuple[Term, ...] = (
          "(Piotroski, 2000). 8–9 is strong, 0–1 weak. ATLAS shows passed / assessable so missing data is never a fail.",
          "", ("F-score",)),
     Term("Altman Z-score", "Scores", "A weighted sum of five ratios that separated firms that went bankrupt from those "
-         "that did not (Altman, 1968). Z″ is the version for non-manufacturers. Not meaningful for financial firms.",
+         "that did not (Altman, 1968). Z″ is the version for non-manufacturers. Not meaningful for financial firms. "
+         "For companies with a large lending arm (Ford Credit, GM Financial) ATLAS also shows the score with the "
+         "finance arm's loans and leased equipment removed, assuming they are funded with matched debt.",
          "Z = 1.2·WC/TA + 1.4·RE/TA + 3.3·EBIT/TA + 0.6·MVE/TL + 1.0·Sales/TA", ("Z-score", "Z''", "Z″")),
     Term("Risk register", "Risk", "A list of specific risks, each triggered by a documented rule on the filed data or "
          "the 10-K text, with its evidence. There is no blended risk score.", ""),
