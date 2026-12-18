@@ -14,6 +14,7 @@ from typing import Optional
 
 from ..core import fmt
 from ..core.metrics import METRIC_BY_KEY, cagr, fmt_metric
+from ..analysis.scores import altman_z, piotroski
 from ..analysis.risk import DISCLOSED, HIGH, MEDIUM, RiskRegister
 
 DISCLAIMER = ("Prepared with ATLAS from SEC EDGAR filings and (where available) third-party market data. "
@@ -84,6 +85,27 @@ def _metric_table(research, keys: list[str], n: int = 5) -> list[list[str]]:
         rows.append([m.label] + [fmt_metric(m, research.metrics.values[k].get(p.end)) if research.metrics.values[k].get(p.end) is not None else "—"
                                  for p in periods])
     return rows
+
+
+def _scores_section(research) -> ReportSection:
+    f = research.fundamentals
+    snap = research.market
+    pf = piotroski(f)
+    mc = snap.market_cap.value if snap is not None and snap.market_cap else None
+    z = altman_z(f, mc, research.profile.sic if research.profile else None, research.is_financial)
+    sec = ReportSection("Financial strength scores")
+    sec.paragraphs.append(f"Piotroski F-score {pf.summary} for {pf.period_label} (tests passed / tests assessable). "
+                          + pf.reading)
+    if z.score is not None:
+        sec.paragraphs.append(f"Altman {z.model}-score {z.score:.2f} for {z.period_label}: {z.zone} zone "
+                              f"({z.thresholds}). " + (z.note or ""))
+    else:
+        sec.paragraphs.append(f"Altman {z.model}-score: {z.note}")
+    sec.table = [["Piotroski test", "Rule", "Result", "Values (this year vs comparison)"]] + [
+        [t.name, t.rule, "Pass" if t.result else ("Fail" if t.result is False else "n/a"), t.detail] for t in pf.tests]
+    sec.note = ("Piotroski (2000) and Altman (1968; Z″ 1995) as published. Scores summarise reported statements; they "
+                "are screens, not forecasts. Companies with large lending subsidiaries score low on Altman by construction.")
+    return sec
 
 
 def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf_note: str = "") -> ResearchReport:
@@ -278,6 +300,8 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
         kr.paragraphs.append("Additionally disclosed in the 10-K (not quantified): " + ", ".join(disclosed) + ".")
     kr.note = "Severity from documented rule thresholds (see Risk Intelligence methodology); no composite score is used."
     sections.append(kr)
+
+    sections.append(_scores_section(research))
 
     oq = ReportSection("Outstanding questions")
     qs: list[str] = []

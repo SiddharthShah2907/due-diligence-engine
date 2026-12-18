@@ -197,6 +197,9 @@ ITEMS: tuple[LineItem, ...] = (
         "StockholdersEquity",
         "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
     )),
+    LineItem("retained_earnings", "Retained earnings (accumulated deficit)", "balance", "instant", (
+        "RetainedEarningsAccumulatedDeficit",
+    )),
     LineItem("shares_outstanding_bs", "Common shares outstanding (balance sheet)", "balance", "instant", (
         "CommonStockSharesOutstanding",
     ), unit="shares"),

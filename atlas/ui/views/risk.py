@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from ...analysis.risk import DISCLOSED, HIGH, LOW, MEDIUM, build_risk_register
+from ...analysis.scores import altman_z, piotroski
 from .. import components as c
 from ..state import company_strip, require_company, financials_available
 
@@ -29,6 +30,53 @@ def _risk_card(risk) -> None:
            + f'<div class="at-small" style="margin-top:.4rem">Rule: {c.e(risk.rule)}</div></div>')
 
 
+_RESULT = {True: ("Pass", "pos"), False: ("Fail", "neg"), None: ("n/a", "na")}
+_ZONE_KIND = {"Safe": "pos", "Grey": "", "Distress": "neg"}
+
+
+def _scores(r) -> None:
+    f = r.fundamentals
+    pf = piotroski(f)
+    mc = r.market.market_cap.value if r.market.market_cap else None
+    z = altman_z(f, mc, r.profile.sic, r.is_financial)
+    z_val = f"{z.score:.2f}" if z.score is not None else "—"
+    c.kpi_grid([
+        c.kpi("Piotroski F-score", pf.summary, f"Tests passed / assessable · {pf.period_label}"),
+        c.kpi(f"Altman {z.model}-score", z_val, f"{z.zone} zone" if z.zone else "Not computed"),
+        c.kpi("Altman model", "Original Z" if z.model == "Z" else "Z″ (non-manufacturer)",
+              "SIC 2000–3999 = manufacturer" if z.model == "Z" else "Book equity; no sales term"),
+    ])
+    left, right = st.columns([1.25, 1], gap="large")
+    with left:
+        c.section("Piotroski F-score", pf.period_label)
+        rows, classes = [], []
+        for t in pf.tests:
+            label, kind = _RESULT[t.result]
+            rows.append([t.group, t.name, label, t.detail])
+            classes.append(["na", "wrap", kind, "wrap"])
+        c.html(c.simple_table(["Group", "Test", "Result", "This year vs comparison"], rows, classes,
+                              titles=[["", t.rule, "", ""] for t in pf.tests]))
+        st.caption(pf.reading + " Hover a test for its rule. Missing data makes a test n/a; it is never counted as a fail.")
+        if r.is_financial:
+            c.callout("Piotroski's tests were designed for industrial companies; for banks and insurers several do not "
+                      "apply (no current ratio or gross margin), so read the score with care.", "warn")
+    with right:
+        c.section(f"Altman {z.model}-score", z.period_label)
+        if z.score is None:
+            c.callout(z.note, "warn")
+        else:
+            rows = [[cmp.name, f"{cmp.value:.3f}", f"× {cmp.weight:g}", f"{cmp.contribution:.2f}"] for cmp in z.components]
+            rows.append(["Score", "", "", f"{z.score:.2f}"])
+            classes = [["wrap", "", "na", ""]] * len(z.components) + [["", "", "", _ZONE_KIND[z.zone]]]
+            c.html(c.simple_table(["Component", "Ratio", "Weight", "Contribution"], rows, classes))
+            c.callout(z.thresholds, _ZONE_KIND[z.zone], f"{z.zone} zone.")
+            if z.note:
+                st.caption(z.note)
+        st.caption("Altman (1968) original Z for public manufacturers; Z″ (1995) for other companies. Calibrated on "
+                   "US industrial firms; companies with large lending arms (e.g. captive auto finance) score low by "
+                   "construction. A screen, not a forecast of default.")
+
+
 def render() -> None:
     r = require_company("Risk Intelligence")
     if r is None:
@@ -47,7 +95,7 @@ def render() -> None:
                 c.kpi("Disclosed", str(cnt[DISCLOSED]), "In 10-K, not quantifiable"),
                 c.kpi("Not assessed", str(len(reg.not_assessed)), "Insufficient data")])
 
-    tabs = st.tabs(["Risk register", "Detail & evidence", "Methodology"])
+    tabs = st.tabs(["Risk register", "Financial strength scores", "Detail & evidence", "Methodology"])
     with tabs[0]:
         df = pd.DataFrame([{"Severity": x.severity, "Category": x.category, "Risk": x.title, "Description": x.description,
                             "Implication": x.implication, "Investigate": "; ".join(x.investigate)} for x in reg.risks])
@@ -64,11 +112,13 @@ def render() -> None:
             for x in reg.not_assessed:
                 c.callout(x, "warn")
     with tabs[1]:
+        _scores(r)
+    with tabs[2]:
         sev = st.multiselect("Severity", [HIGH, MEDIUM, LOW, DISCLOSED], default=[HIGH, MEDIUM, LOW])
         for risk in reg.risks:
             if risk.severity in sev:
                 _risk_card(risk)
-    with tabs[2]:
+    with tabs[3]:
         c.callout("Each rule is deterministic and applied identically to every company. Severity levels: High — credit "
                   "stress, earnings-quality failure or a primary-source governance event; Medium — a meaningful adverse "
                   "level or trend; Low — minor/data-quality; Disclosed — described by management but not quantifiable "

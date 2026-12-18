@@ -1,0 +1,239 @@
+"""Published financial-strength scores: Piotroski F-score and Altman Z-score.
+
+Both follow their original papers so results can be checked by hand:
+
+* Piotroski, J. (2000), "Value Investing: The Use of Historical Financial Statement Information to
+  Separate Winners from Losers", Journal of Accounting Research 38. Nine binary tests comparing the
+  latest fiscal year with the prior one. ROA and asset turnover use beginning-of-year total assets;
+  leverage uses long-term debt over average total assets. A test whose inputs are not reported is
+  "not assessable" and is never counted as a fail, so the score is shown as passed / assessable.
+* Altman, E. (1968), "Financial Ratios, Discriminant Analysis and the Prediction of Corporate
+  Bankruptcy", Journal of Finance 23 — the original Z for public manufacturers (SIC 2000–3999), and
+  Altman's Z″ (1995) for non-manufacturers, which uses book equity and drops the sales term.
+  Neither model is meaningful for banks, insurers or other financial firms.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable, Optional
+
+from ..core.fmt import money
+from ..core.models import FiscalPeriod, Fundamentals
+
+
+# --------------------------------------------------------------------------------------------- Piotroski
+
+@dataclass
+class ScoreTest:
+    group: str
+    name: str
+    rule: str
+    result: Optional[bool]          # None = not assessable
+    detail: str                     # values compared, or what was missing
+
+
+@dataclass
+class PiotroskiResult:
+    period_label: str
+    tests: list[ScoreTest] = field(default_factory=list)
+
+    @property
+    def passed(self) -> int:
+        return sum(1 for t in self.tests if t.result is True)
+
+    @property
+    def assessable(self) -> int:
+        return sum(1 for t in self.tests if t.result is not None)
+
+    @property
+    def summary(self) -> str:
+        if self.assessable == 0:
+            return "Not assessable"
+        return f"{self.passed} / {self.assessable}"
+
+    @property
+    def reading(self) -> str:
+        """Piotroski's own grouping (8–9 high, 0–1 low); only stated when all nine tests are assessable."""
+        if self.assessable < 9:
+            return f"{9 - self.assessable} test(s) not assessable, so the score is not comparable with a full 0–9 score."
+        if self.passed >= 8:
+            return "High score (8–9): strong and improving fundamentals in Piotroski's classification."
+        if self.passed <= 1:
+            return "Low score (0–1): weak and deteriorating fundamentals in Piotroski's classification."
+        return "Middle score (2–7): mixed signals."
+
+
+def _pct(x: Optional[float]) -> str:
+    return "n/a" if x is None else f"{x * 100:.1f}%"
+
+
+def _num(x: Optional[float], d: int = 2) -> str:
+    return "n/a" if x is None else f"{x:,.{d}f}"
+
+
+def _ratio(n: Optional[float], d: Optional[float]) -> Optional[float]:
+    if n is None or d is None or d == 0:
+        return None
+    return n / d
+
+
+def piotroski(f: Fundamentals, period: Optional[FiscalPeriod] = None) -> PiotroskiResult:
+    p = period or f.latest_period()
+    if p is None:
+        return PiotroskiResult(period_label="—")
+    q = f.prior_period(p)
+    r = f.prior_period(q) if q else None
+    v = lambda key, per: f.value(key, per.end) if per else None  # noqa: E731
+    res = PiotroskiResult(period_label=p.label)
+
+    def add(group: str, name: str, rule: str, a: Optional[float], b: Optional[float],
+            cmp: Callable[[float, float], bool], show: Callable[[Optional[float]], str], missing: str,
+            threshold: bool = False) -> None:
+        if a is None or b is None:
+            res.tests.append(ScoreTest(group, name, rule, None, f"Not assessable: {missing}."))
+        else:
+            detail = f"{show(a)} (needs > 0)" if threshold else f"{show(a)} vs {show(b)}"
+            res.tests.append(ScoreTest(group, name, rule, bool(cmp(a, b)), detail))
+
+    ni, cfo = v("net_income", p), v("ocf", p)
+    roa = _ratio(ni, v("total_assets", q))
+    roa_prev = _ratio(v("net_income", q), v("total_assets", r))
+    add("Profitability", "Positive return on assets", "Net income / beginning total assets > 0",
+        roa, 0.0, lambda a, b: a > b, _pct, "net income or prior-year total assets missing", threshold=True)
+    add("Profitability", "Positive operating cash flow", "Cash from operations > 0",
+        cfo, 0.0, lambda a, b: a > b, money, "operating cash flow missing", threshold=True)
+    add("Profitability", "Improving return on assets", "ROA this year > ROA last year",
+        roa, roa_prev, lambda a, b: a > b, _pct, "needs three years of total assets and two of net income")
+    add("Profitability", "Cash earnings exceed accounting earnings", "Cash from operations / assets > ROA",
+        _ratio(cfo, v("total_assets", q)), roa, lambda a, b: a > b, _pct, "operating cash flow or ROA missing")
+
+    def lev(per: Optional[FiscalPeriod], prev: Optional[FiscalPeriod]) -> Optional[float]:
+        if per is None or prev is None:
+            return None
+        ltd = v("ltd_noncurrent", per)
+        a1, a0 = v("total_assets", per), v("total_assets", prev)
+        if ltd is None or a1 is None or a0 is None:
+            return None
+        return ltd / ((a1 + a0) / 2)
+
+    add("Leverage & liquidity", "Lower leverage", "Long-term debt / average assets did not rise",
+        lev(p, q), lev(q, r), lambda a, b: a <= b, _pct, "long-term debt or three years of total assets missing")
+    cr = _ratio(v("current_assets", p), v("current_liabilities", p))
+    cr_prev = _ratio(v("current_assets", q), v("current_liabilities", q))
+    add("Leverage & liquidity", "Improving liquidity", "Current ratio this year > last year",
+        cr, cr_prev, lambda a, b: a > b, lambda x: _num(x) + "x", "current assets or liabilities missing")
+    add("Leverage & liquidity", "No dilution", "Diluted share count did not rise",
+        v("diluted_shares", p), v("diluted_shares", q), lambda a, b: a <= b,
+        lambda x: _num(x / 1e6, 1) + "m" if x and x >= 1e6 else _num(x, 0), "diluted share count missing")
+
+    gm = _ratio(v("gross_profit", p), v("revenue", p))
+    gm_prev = _ratio(v("gross_profit", q), v("revenue", q))
+    add("Operating efficiency", "Improving gross margin", "Gross margin this year > last year",
+        gm, gm_prev, lambda a, b: a > b, _pct, "gross profit or revenue missing")
+    at = _ratio(v("revenue", p), v("total_assets", q))
+    at_prev = _ratio(v("revenue", q), v("total_assets", r))
+    add("Operating efficiency", "Improving asset turnover", "Revenue / beginning assets this year > last year",
+        at, at_prev, lambda a, b: a > b, lambda x: _num(x) + "x", "revenue or three years of total assets missing")
+    return res
+
+
+# ------------------------------------------------------------------------------------------------ Altman
+
+@dataclass
+class ZComponent:
+    name: str
+    formula: str
+    value: float
+    weight: float
+
+    @property
+    def contribution(self) -> float:
+        return self.value * self.weight
+
+
+@dataclass
+class AltmanResult:
+    model: str                      # "Z" (public manufacturer) or "Z″" (non-manufacturer)
+    period_label: str
+    score: Optional[float] = None
+    components: list[ZComponent] = field(default_factory=list)
+    note: str = ""
+    liabilities_derived: bool = False
+
+    @property
+    def zone(self) -> Optional[str]:
+        if self.score is None:
+            return None
+        safe, distress = (2.99, 1.81) if self.model == "Z" else (2.60, 1.10)
+        if self.score > safe:
+            return "Safe"
+        if self.score < distress:
+            return "Distress"
+        return "Grey"
+
+    @property
+    def thresholds(self) -> str:
+        return ("Safe > 2.99 · Grey 1.81–2.99 · Distress < 1.81" if self.model == "Z"
+                else "Safe > 2.60 · Grey 1.10–2.60 · Distress < 1.10")
+
+
+def is_manufacturer(sic: Optional[str]) -> bool:
+    try:
+        return 2000 <= int(str(sic)) <= 3999
+    except (TypeError, ValueError):
+        return False
+
+
+def altman_z(f: Fundamentals, market_cap: Optional[float], sic: Optional[str], is_financial: bool) -> AltmanResult:
+    p = f.latest_period()
+    manuf = is_manufacturer(sic)
+    out = AltmanResult(model="Z" if manuf else "Z″", period_label=p.label if p else "—")
+    if is_financial:
+        out.note = ("Not applicable: Altman's models were built on non-financial companies; a bank or insurer's "
+                    "balance sheet makes the ratios meaningless.")
+        return out
+    if p is None:
+        out.note = "No annual financial statements."
+        return out
+    v = lambda key: f.value(key, p.end)  # noqa: E731
+    ta, ca, cl = v("total_assets"), v("current_assets"), v("current_liabilities")
+    re_, ebit, rev, eq = v("retained_earnings"), v("operating_income"), v("revenue"), v("equity")
+    tl = v("total_liabilities")
+    if tl is None and ta is not None and eq is not None:
+        tl = ta - eq - (v("minority_interest") or 0.0)
+        out.liabilities_derived = True
+    needed = {"total assets": ta, "current assets": ca, "current liabilities": cl, "retained earnings": re_,
+              "operating income (EBIT)": ebit, "total liabilities": tl}
+    if manuf:
+        needed["revenue"] = rev
+    else:
+        needed["book equity"] = eq
+    missing = [k for k, x in needed.items() if x is None]
+    if missing:
+        out.note = "Not computed: " + ", ".join(missing) + " not reported for " + p.label + "."
+        return out
+    if ta <= 0 or tl <= 0:
+        out.note = "Not computed: total assets or total liabilities are not positive."
+        return out
+    if manuf and not market_cap:
+        out.note = ("Not computed: the original Z-score needs the market value of equity, and no share price is "
+                    "available. Enter a price in the company strip.")
+        return out
+    x1 = ZComponent("Working capital / total assets", "(current assets − current liabilities) / total assets",
+                    (ca - cl) / ta, 1.2 if manuf else 6.56)
+    x2 = ZComponent("Retained earnings / total assets", "retained earnings / total assets", re_ / ta,
+                    1.4 if manuf else 3.26)
+    x3 = ZComponent("EBIT / total assets", "operating income / total assets", ebit / ta, 3.3 if manuf else 6.72)
+    if manuf:
+        x4 = ZComponent("Market value of equity / total liabilities", "market capitalisation / total liabilities",
+                        market_cap / tl, 0.6)
+        x5 = ZComponent("Sales / total assets", "revenue / total assets", rev / ta, 1.0)
+        out.components = [x1, x2, x3, x4, x5]
+    else:
+        x4 = ZComponent("Book equity / total liabilities", "shareholders' equity / total liabilities", eq / tl, 1.05)
+        out.components = [x1, x2, x3, x4]
+    out.score = sum(cmp.contribution for cmp in out.components)
+    if out.liabilities_derived:
+        out.note = "Total liabilities not reported; derived as total assets − equity − non-controlling interest."
+    return out

@@ -88,3 +88,111 @@ def test_wacc_uses_estimated_beta_when_vendor_beta_missing(simple_company):
     assert w2.beta == 0.9 and "vendor" in why2["beta"]
     w3, why3 = default_wacc_inputs(f, 1e10, None, None)
     assert w3.beta == 1.0 and "Assumption" in why3["beta"]
+
+
+# --- Upgrade 3: Piotroski F-score and Altman Z ------------------------------------------------
+from atlas.analysis.scores import altman_z, piotroski  # noqa: E402
+from atlas.core.fundamentals import build_fundamentals  # noqa: E402
+from tests.conftest import annual, companyfacts, instant  # noqa: E402
+
+
+def _piotroski_company(improving: bool) -> dict:
+    """Three years (2022-2024). With improving=True every Piotroski test passes in 2024; else every one fails."""
+    k = 1 if improving else -1
+    ta = {2022: 1000.0, 2023: 1000.0, 2024: 1000.0}
+    c = {
+        "Assets": [instant(y, v) for y, v in ta.items()],
+        # 2023 ROA = 50/1000 = 5%; 2024 ROA = 80/1000 (improving) or -20/1000 (deteriorating, also negative)
+        "NetIncomeLoss": [annual(2022, 40.0), annual(2023, 50.0), annual(2024, 80.0 if improving else -20.0)],
+        # CFO positive and above NI when improving; negative when not
+        "NetCashProvidedByUsedInOperatingActivities": [annual(2023, 60.0), annual(2024, 120.0 if improving else -30.0)],
+        "LongTermDebtNoncurrent": [instant(2022, 300.0), instant(2023, 300.0), instant(2024, 300.0 - k * 100)],
+        "AssetsCurrent": [instant(2023, 400.0), instant(2024, 400.0 + k * 100)],
+        "LiabilitiesCurrent": [instant(2023, 200.0), instant(2024, 200.0)],
+        "WeightedAverageNumberOfDilutedSharesOutstanding": [
+            {**annual(2023, 100.0)}, {**annual(2024, 100.0 - k * 5)}],
+        "Revenues": [annual(2022, 1000.0), annual(2023, 1000.0), annual(2024, 1000.0 + k * 200)],
+        "GrossProfit": [annual(2023, 400.0), annual(2024, (1000.0 + k * 200) * (0.4 + k * 0.05))],
+    }
+    cf = companyfacts(c)
+    sh = cf["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"]["units"]
+    cf["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"]["units"] = {"shares": sh["USD"]}
+    return cf
+
+
+def test_piotroski_all_pass_and_all_fail():
+    good = piotroski(build_fundamentals(_piotroski_company(True)))
+    assert good.assessable == 9 and good.passed == 9, [(t.name, t.result) for t in good.tests]
+    bad = piotroski(build_fundamentals(_piotroski_company(False)))
+    assert bad.assessable == 9 and bad.passed == 0, [(t.name, t.result) for t in bad.tests]
+    assert good.period_label.endswith("2024")
+
+
+def test_piotroski_missing_data_is_not_a_fail():
+    cf = _piotroski_company(True)
+    del cf["facts"]["us-gaap"]["GrossProfit"]
+    del cf["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"]
+    res = piotroski(build_fundamentals(cf))
+    assert res.assessable == 7 and res.passed == 7
+    na = {t.name for t in res.tests if t.result is None}
+    assert len(na) == 2 and all(t.detail for t in res.tests if t.result is None)
+
+
+def test_piotroski_needs_a_prior_year():
+    cf = companyfacts({"NetIncomeLoss": [annual(2024, 10.0)], "Assets": [instant(2024, 100.0)]})
+    res = piotroski(build_fundamentals(cf))
+    assert res.assessable <= 2
+
+
+def _altman_company() -> dict:
+    return companyfacts({
+        "Assets": [instant(2024, 1000.0)], "AssetsCurrent": [instant(2024, 500.0)],
+        "LiabilitiesCurrent": [instant(2024, 300.0)], "RetainedEarningsAccumulatedDeficit": [instant(2024, 400.0)],
+        "OperatingIncomeLoss": [annual(2024, 150.0)], "Liabilities": [instant(2024, 600.0)],
+        "StockholdersEquity": [instant(2024, 400.0)], "Revenues": [annual(2024, 1200.0)],
+    })
+
+
+def test_altman_original_z_worked_example():
+    f = build_fundamentals(_altman_company())
+    z = altman_z(f, market_cap=900.0, sic="3711", is_financial=False)
+    # X1=.2 X2=.4 X3=.15 X4=900/600=1.5 X5=1.2 -> 1.2*.2+1.4*.4+3.3*.15+.6*1.5+1.0*1.2 = 3.395
+    assert z.model == "Z" and z.score == pytest.approx(3.395)
+    assert z.zone == "Safe"
+    assert sum(cmp.contribution for cmp in z.components) == pytest.approx(3.395)
+
+
+def test_altman_z_double_prime_for_non_manufacturer_uses_book_equity():
+    f = build_fundamentals(_altman_company())
+    z = altman_z(f, market_cap=None, sic="7372", is_financial=False)
+    # 6.56*.2 + 3.26*.4 + 6.72*.15 + 1.05*(400/600) = 1.312+1.304+1.008+0.7 = 4.324
+    assert z.model == "Z″" and z.score == pytest.approx(4.324)
+    assert z.zone == "Safe"
+
+
+def test_altman_manufacturer_without_price_is_not_computed_and_financials_not_applicable():
+    f = build_fundamentals(_altman_company())
+    z = altman_z(f, market_cap=None, sic="3711", is_financial=False)
+    assert z.score is None and "price" in z.note.lower()
+    zf = altman_z(f, market_cap=900.0, sic="6022", is_financial=True)
+    assert zf.score is None and "financial" in zf.note.lower()
+
+
+def test_altman_zones_and_missing_inputs():
+    cf = _altman_company()
+    del cf["facts"]["us-gaap"]["RetainedEarningsAccumulatedDeficit"]
+    z = altman_z(build_fundamentals(cf), market_cap=900.0, sic="3711", is_financial=False)
+    assert z.score is None and "retained earnings" in z.note.lower()
+
+
+def test_report_includes_financial_strength_scores():
+    from atlas.analysis.risk import build_risk_register
+    from atlas.reports.research_report import build_report
+    from tests.test_review_fixes import _research
+    r = _research(_piotroski_company(True))
+    rep = build_report(r, build_risk_register(r))
+    sec = next(s for s in rep.sections if s.title == "Financial strength scores")
+    text = " ".join(sec.paragraphs)
+    assert "Piotroski F-score 9 / 9" in text
+    assert "Altman" in text
+    assert any(row[0] == "Positive return on assets" for row in sec.table[1:])
