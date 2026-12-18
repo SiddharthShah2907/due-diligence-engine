@@ -8,11 +8,46 @@ from ...core import fmt
 from ...core.models import Fact
 from ...services.watchlist import Watchlist
 from .. import charts, components as c
-from ..state import company_strip, require_company
+from ...analysis.price_events import filing_events, period_returns
+from ..state import BETA_BENCHMARK, company_strip, prices_with_benchmark, require_company
 
 
 def _ratio_kpi(r, key: str, label: str, fmt_fn, sub: str) -> str:
     return c.kpi(label, fmt_fn(r.metrics.latest_strict(key)), sub, "calculated")
+
+
+def _price_section(r) -> None:
+    c.section("Share price", f"Total return vs {BETA_BENCHMARK} · filings marked")
+    px, msg = prices_with_benchmark(r.ticker)
+    sym = r.ticker.upper().replace(".", "-")
+    if px is None or sym not in px.columns or BETA_BENCHMARK not in px.columns:
+        c.empty((msg or f"No price history for {r.ticker}.") + " Fundamentals above are unaffected.")
+        return
+    stock, bench = px[sym].dropna(), px[BETA_BENCHMARK].dropna()
+    left, right = st.columns([2.2, 1], gap="large")
+    with left:
+        events = filing_events(r.profile.filings, stock.index[0].strftime("%Y-%m-%d"))
+        st.plotly_chart(charts.price_with_events(stock, bench, r.ticker, events), config=charts.CFG,
+                        use_container_width=True)
+        st.caption("Adjusted closes (dividends reinvested) from Yahoo Finance. Markers sit on the first trading day on or "
+                   "after each filing: ◆ 10-K, ● 10-Q, ▲ material 8-K (results, agreements, deals, officer changes). "
+                   "Hover for details.")
+    with right:
+        rs, rb = period_returns(stock), period_returns(bench)
+        rows, classes = [], []
+        for a, b in zip(rs, rb):
+            val = lambda x: fmt.pct(x, signed=True) if x is not None else "—"  # noqa: E731
+            rel = (a.total - b.total) if a.total is not None and b.total is not None else None
+            rows.append([a.label, val(a.total), val(b.total), f"{rel * 100:+.1f}pp" if rel is not None else "—"])
+            classes.append(["", "pos" if (a.total or 0) > 0 else "neg" if (a.total or 0) < 0 else "", "na",
+                            "pos" if (rel or 0) > 0 else "neg" if (rel or 0) < 0 else ""])
+        c.html(c.simple_table(["Period", r.ticker, BETA_BENCHMARK, "Difference"], rows, classes))
+        ann = [(a.label, a.annualised, b.annualised) for a, b in zip(rs, rb) if a.annualised is not None]
+        if ann:
+            c.html('<div class="at-small" style="margin-top:.4rem">Annualised: ' + " · ".join(
+                f"{lbl} {fmt.pct(x, signed=True)} vs {fmt.pct(y, signed=True) if y is not None else '—'}"
+                for lbl, x, y in ann) + "</div>")
+        st.caption(f"Total returns to {stock.index[-1]:%d %b %Y}. Past performance says nothing reliable about future returns.")
 
 
 def render() -> None:
@@ -74,6 +109,8 @@ def render() -> None:
         _ratio_kpi(r, "interest_coverage", "Interest coverage", fmt.mult, "EBIT / interest"),
     ]
     c.kpi_grid(cards)
+
+    _price_section(r)
 
     left, right = st.columns([1.5, 1], gap="large")
     with left:

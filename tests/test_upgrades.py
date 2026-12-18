@@ -362,3 +362,38 @@ def test_ttm_multiples_use_ttm_flows_and_latest_balance_sheet():
     assert m["fcf_yield"].value == pytest.approx(120.0 / 2000.0)
     assert m["ev_ebitda"] is None  # no D&A tagged, so no TTM EBITDA: never substituted
     assert ttm_multiples(snap, None) == {}
+
+
+# --- Upgrade 6: price chart, filing events, period returns -------------------------------------
+from atlas.analysis.price_events import filing_events, period_returns  # noqa: E402
+from atlas.data.sec import FilingRef  # noqa: E402
+
+
+def test_period_returns_total_and_annualised():
+    idx = pd.bdate_range("2021-12-17", "2026-12-17")
+    px = pd.Series(np.linspace(50.0, 100.0, len(idx)), index=idx)
+    rets = {r.label: r for r in period_returns(px)}
+    assert rets["5Y"].total == pytest.approx(1.0, abs=1e-9)
+    assert rets["5Y"].annualised == pytest.approx(2 ** (1 / 5) - 1, abs=1e-9)
+    assert rets["1Y"].annualised is None  # one year or less: not annualised
+    one_year_ago = px[px.index <= pd.Timestamp("2025-12-17")].iloc[-1]
+    assert rets["1Y"].total == pytest.approx(100.0 / one_year_ago - 1)
+
+
+def test_period_returns_need_full_history():
+    idx = pd.bdate_range("2025-06-01", "2026-12-17")
+    px = pd.Series(100.0, index=idx)
+    rets = {r.label: r for r in period_returns(px)}
+    assert rets["1Y"].total == pytest.approx(0.0)
+    assert rets["3Y"].total is None and rets["5Y"].total is None
+
+
+def test_filing_events_keep_periodic_reports_and_material_8ks():
+    fl = [FilingRef("10-K", "2026-07-15", "2026-05-31", "a1", "d"),
+          FilingRef("8-K", "2026-06-26", "", "a2", "d", items="2.02,9.01"),
+          FilingRef("8-K", "2026-05-01", "", "a3", "d", items="8.01"),
+          FilingRef("4", "2026-05-02", "", "a4", "d"),
+          FilingRef("10-Q", "2020-01-05", "2019-11-30", "a5", "d")]
+    ev = filing_events(fl, start="2021-01-01")
+    assert [e["form"] for e in ev] == ["8-K", "10-K"]  # oldest first
+    assert "Results of operations" in ev[0]["label"]

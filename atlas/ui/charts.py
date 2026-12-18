@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+import pandas as pd
 import plotly.graph_objects as go
 
 from ..core.metrics import METRIC_BY_KEY
@@ -150,4 +151,40 @@ def scenario_range(values: dict[str, float], price: Optional[float], weighted: O
     pad = (max(xs) - min(xs)) * 0.12 or 1
     fig.update_layout(xaxis=dict(range=[min(xs) - pad, max(xs) + pad], tickprefix="$", showgrid=False),
                       yaxis=dict(visible=False, range=[-1.4, 1.6]), margin=dict(t=8, b=24, l=8, r=8))
+    return fig
+
+
+_EVENT_STYLE = {"10-K": ("diamond", T.WARN), "20-F": ("diamond", T.WARN), "10-Q": ("circle", T.SILVER),
+                "8-K": ("triangle-up", T.ACCENT)}
+
+
+def price_with_events(stock, bench, ticker: str, events: list[dict], bench_name: str = "SPY",
+                      height: int = 360) -> go.Figure:
+    """Stock and benchmark rebased to 100 at the first common date, with filing dates marked on the stock line."""
+    fig = _base(height)
+    common = stock.dropna().index.intersection(bench.dropna().index)
+    s = stock.loc[common] / stock.loc[common].iloc[0] * 100
+    b = bench.loc[common] / bench.loc[common].iloc[0] * 100
+    fig.add_scatter(x=b.index, y=b, name=bench_name, mode="lines", line=dict(width=1.4, color=T.FAINT),
+                    hovertemplate="%{x|%d %b %Y}: %{y:,.1f}<extra>" + bench_name + "</extra>")
+    fig.add_scatter(x=s.index, y=s, name=ticker, mode="lines", line=dict(width=2, color=T.ACCENT),
+                    hovertemplate="%{x|%d %b %Y}: %{y:,.1f}<extra>" + ticker + "</extra>")
+    for form in ("10-K", "10-Q", "8-K"):
+        evs = [e for e in events if (e["form"] == form or (form == "10-K" and e["form"] == "20-F"))]
+        xs, ys, texts = [], [], []
+        for e in evs:
+            d = pd.Timestamp(e["date"])
+            after = s[s.index >= d]
+            if after.empty:
+                continue
+            xs.append(after.index[0])
+            ys.append(float(after.iloc[0]))
+            texts.append(f"{e['form']} filed {e['date']}<br>{e['label']}")
+        if xs:
+            sym, col = _EVENT_STYLE[form]
+            fig.add_scatter(x=xs, y=ys, mode="markers", name=form, text=texts,
+                            marker=dict(symbol=sym, size={"10-K": 9, "10-Q": 6, "8-K": 6}[form], color=col,
+                                        opacity=0.75 if form == "8-K" else 1.0, line=dict(color=T.BG, width=1)),
+                            hovertemplate="%{text}<extra></extra>")
+    fig.update_layout(yaxis_title="Rebased to 100", hovermode="closest")
     return fig

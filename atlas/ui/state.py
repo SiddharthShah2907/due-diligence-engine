@@ -41,15 +41,23 @@ BETA_YEARS = 5
 
 
 @st.cache_data(ttl=12 * 3600, show_spinner=False)
-def beta_from_prices(ticker: str) -> tuple[Optional[BetaEstimate], Optional[pd.DataFrame], str]:
-    """5-year monthly regression beta against SPY: (estimate or None, monthly return pairs, message)."""
+def prices_with_benchmark(ticker: str) -> tuple[Optional[pd.DataFrame], str]:
+    """About five years of daily adjusted closes for the ticker and SPY: (frame or None, message)."""
     if not SETTINGS.market_data_enabled:
-        return None, None, "Market data is disabled, so beta cannot be estimated from prices."
+        return None, "Market data is disabled (ATLAS_MARKET_DATA=0)."
     start = (pd.Timestamp.today().normalize() - pd.DateOffset(years=BETA_YEARS, months=1)).strftime("%Y-%m-%d")
     try:
-        px = get_price_history([ticker, BETA_BENCHMARK], start)
+        return get_price_history([ticker, BETA_BENCHMARK], start), ""
     except DataUnavailable as exc:
-        return None, None, f"Price history unavailable: {exc}"
+        return None, f"Price history unavailable: {exc}"
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def beta_from_prices(ticker: str) -> tuple[Optional[BetaEstimate], Optional[pd.DataFrame], str]:
+    """5-year monthly regression beta against SPY: (estimate or None, monthly return pairs, message)."""
+    px, msg = prices_with_benchmark(ticker)
+    if px is None:
+        return None, None, msg
     px = px[px.index <= pd.Timestamp.today().normalize() - pd.offsets.MonthEnd(1)]  # complete months only
     sym = ticker.upper().replace(".", "-")
     if sym not in px.columns or BETA_BENCHMARK not in px.columns:
