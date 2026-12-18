@@ -10,6 +10,7 @@ import streamlit as st
 from ..config import SETTINGS
 from ..core import fmt
 from ..data.sec import DataUnavailable, get_sec_client
+from ..services.history import clean_ticker_param, push_recent
 from ..services.research import CompanyResearch, load_company
 from . import components as c
 
@@ -38,8 +39,33 @@ def active_ticker() -> Optional[str]:
 
 def set_ticker(ticker: str) -> None:
     if ticker and ticker != st.session_state.get("ticker"):
+        st.session_state.pop("link_error", None)
         st.session_state["ticker"] = ticker
         st.session_state.pop("manual_price", None)
+        st.session_state["recent"] = push_recent(st.session_state.get("recent", []), ticker)
+        st.query_params["ticker"] = ticker
+
+
+def sync_url() -> None:
+    """Make ?ticker= and the active company agree. A link opened (or pasted) with a new ?ticker= wins;
+    otherwise the active company is written back, since page navigation can drop query parameters."""
+    qp = clean_ticker_param(st.query_params.get("ticker"))
+    if qp and qp != active_ticker() and qp != st.session_state.get("_qp_seen"):
+        try:
+            known = {t for t, _ in search_index()}
+        except DataUnavailable:
+            known = None  # index unreachable: let the loader report the problem
+        if known is None or qp in known:
+            st.session_state.pop("link_error", None)
+            set_ticker(qp)
+        else:
+            st.session_state["link_error"] = (f"The link asked for “{qp}”, which is not in the SEC list of "
+                                              "listed companies. Search for the company instead.")
+    st.session_state["_qp_seen"] = qp
+    t = active_ticker()
+    if t and st.query_params.get("ticker") != t:
+        st.query_params["ticker"] = t
+        st.session_state["_qp_seen"] = t
 
 
 def get_research() -> Optional[CompanyResearch]:
@@ -64,6 +90,7 @@ def get_research() -> Optional[CompanyResearch]:
 
 
 def sidebar() -> None:
+    sync_url()
     with st.sidebar:
         c.html('<div class="at-eyebrow" style="margin-top:.2rem">Active company</div>')
         try:
@@ -81,10 +108,20 @@ def sidebar() -> None:
             t = st.text_input("Ticker", value=active_ticker() or "", max_chars=10)
             if t:
                 set_ticker(t.strip().upper())
+        if st.session_state.get("link_error"):
+            st.warning(st.session_state["link_error"], icon=":material/link_off:")
         if not active_ticker():
             if st.button(f"Load demonstration company ({DEMO_TICKER})", use_container_width=True):
                 set_ticker(DEMO_TICKER)
                 st.rerun()
+        recent = [t for t in st.session_state.get("recent", []) if t != active_ticker()]
+        if recent:
+            c.html('<div class="at-eyebrow" style="margin-top:.9rem">Recently viewed</div>')
+            cols = st.columns(3)
+            for i, t in enumerate(recent[:6]):
+                if cols[i % 3].button(t, key=f"recent_{t}", use_container_width=True):
+                    set_ticker(t)
+                    st.rerun()
 
 
 def company_strip(r: CompanyResearch) -> None:
