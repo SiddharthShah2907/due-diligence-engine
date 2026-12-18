@@ -117,3 +117,54 @@ def test_dcf_flags_unidentified_debt_as_a_warning():
 def test_dcf_has_no_warning_when_debt_is_identified(simple_company):
     a = default_assumptions(build_fundamentals(simple_company), wacc=0.09)
     assert a.warnings == []
+
+
+# ------------------------------------- cover-page share count must be current
+def _with_dei_shares(cf, rows):
+    cf["facts"]["dei"] = {"EntityCommonStockSharesOutstanding": {"units": {"shares": rows}}}
+    return cf
+
+
+def test_stale_cover_page_share_count_is_not_used(simple_company):
+    # Last undimensioned cover-page count is from 2015; latest fiscal year ends 2024-12-31.
+    cf = _with_dei_shares(simple_company, [{"end": "2015-07-17", "val": 855e6, "accn": "A", "form": "10-K",
+                                            "filed": "2015-07-23"}])
+    f = build_fundamentals(cf)
+    assert f.shares_outstanding is None
+    assert any("share" in n.message.lower() for n in f.notes)
+
+
+def test_current_cover_page_share_count_is_used(simple_company):
+    cf = _with_dei_shares(simple_company, [{"end": "2025-02-10", "val": 100e6, "accn": "B", "form": "10-K",
+                                            "filed": "2025-02-15"}])
+    assert build_fundamentals(cf).shares_outstanding.value == 100e6
+
+
+# ------------------------------------------- peers must have reported revenue
+class _FakeSEC:
+    """Minimal stand-in for SECClient: SIC lists, listed tickers and a CY revenue frame."""
+    def __init__(self, sic_members, revenue):
+        self.sic_members, self.revenue = sic_members, revenue
+
+    def primary_ticker_by_cik(self):
+        return {c: CompanyRef(cik=c, ticker=f"T{c}", name=f"Co {c}") for cs in self.sic_members.values() for c in cs}
+
+    def companies_by_sic(self, sic, max_pages=None):
+        return [(c, "") for c in self.sic_members.get(sic, [])]
+
+    def frame(self, concept, period):
+        return [{"cik": c, "val": v} for c, v in self.revenue.items()] if concept == "Revenues" else []
+
+
+def test_peers_without_reported_revenue_are_not_suggested():
+    from atlas.analysis.comps import find_peers
+    sec = _FakeSEC({"3021": [1, 2, 3, 99]}, {2: 5e9, 3: 4e9})      # 99 = shell with no revenue frame
+    peers = find_peers(sec, cik=1, sic="3021", subject_revenue=46e9)
+    assert [p.cik for p in peers] == [2, 3]
+
+
+def test_peer_search_widens_when_too_few_have_revenue():
+    from atlas.analysis.comps import find_peers
+    sec = _FakeSEC({"3021": [1, 2, 98, 99], "3022": [4, 5]}, {2: 5e9, 4: 30e9, 5: 1e9})
+    peers = find_peers(sec, cik=1, sic="3021", subject_revenue=46e9, min_candidates=3)
+    assert {p.cik for p in peers} == {2, 4, 5}

@@ -55,37 +55,36 @@ def _revenue_frame(client: SECClient, year: int) -> dict[int, float]:
 
 def find_peers(client: SECClient, cik: int, sic: str, subject_revenue: Optional[float],
                n: int = 6, min_candidates: int = 5) -> list[PeerCandidate]:
+    """Listed companies in the same SIC code that report revenue, nearest to the subject by revenue.
+
+    Companies with no reported revenue in the SEC frames (shells, pre-revenue or non-US-GAAP filers) are
+    not suggested: they cannot be compared. If fewer than `min_candidates` remain, sibling SIC codes
+    (same first three digits) are added."""
     listed = client.primary_ticker_by_cik()
-    found: dict[int, str] = {}
-    for c, _ in client.companies_by_sic(sic):
-        if c != cik and c in listed:
-            found[c] = sic
-    if len(found) < min_candidates and sic and len(sic) == 4:
-        base = sic[:3]
-        for k in range(10):
-            code = f"{base}{k}"
-            if code == sic:
-                continue
-            for c, _ in client.companies_by_sic(code, max_pages=3):
-                if c != cik and c in listed:
-                    found.setdefault(c, code)
-    if not found:
-        return []
     # Most recent complete calendar-year frame with data.
     revenue: dict[int, float] = {}
     for year in (date.today().year - 1, date.today().year - 2):
         revenue = _revenue_frame(client, year)
         if len(revenue) > 500:
             break
+
+    def comparable(c: int) -> bool:
+        return c != cik and c in listed and (revenue.get(c) or 0) > 0
+
+    found: dict[int, str] = {c: sic for c, _ in client.companies_by_sic(sic) if comparable(c)}
+    if len(found) < min_candidates and sic and len(sic) == 4:
+        for k in range(10):
+            code = f"{sic[:3]}{k}"
+            if code == sic:
+                continue
+            for c, _ in client.companies_by_sic(code, max_pages=3):
+                if comparable(c):
+                    found.setdefault(c, code)
     cands: list[PeerCandidate] = []
     for c, code in found.items():
-        ref = listed[c]
-        rev = revenue.get(c)
-        dist = None
-        if rev and rev > 0 and subject_revenue and subject_revenue > 0:
-            dist = abs(math.log(rev) - math.log(subject_revenue))
+        ref, rev = listed[c], revenue[c]
+        dist = abs(math.log(rev) - math.log(subject_revenue)) if subject_revenue and subject_revenue > 0 else None
         cands.append(PeerCandidate(cik=c, ticker=ref.ticker, name=ref.name, revenue=rev, distance=dist, sic=code))
-    # Companies without a revenue frame are usually shells / pre-revenue: rank them last.
     cands.sort(key=lambda x: (x.distance is None, x.distance if x.distance is not None else 0.0))
     return cands[:n]
 

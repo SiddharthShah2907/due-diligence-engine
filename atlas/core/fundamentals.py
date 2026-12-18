@@ -207,13 +207,24 @@ def build_fundamentals(companyfacts: dict, as_of: Optional[str] = None,
                               "), typically reflecting ASC 606 adoption. Year-on-year comparisons across the "
                               "switch should be read with care.", item="revenue"))
 
+    # The cover-page share count must be current: dated on/after the latest fiscal year-end. Companies
+    # that switched to per-class (dimensional) cover tags stop reporting an undimensioned total, and
+    # companyfacts then only holds an old figure (NIKE's latest total is from 2015, before a 2:1 split).
+    shares = _latest_shares(root, cik, as_of)
+    if shares is not None and periods and shares.period_end < periods[-1].end:
+        notes.append(DataNote("warning", f"The latest total cover-page share count is dated {shares.period_end}, "
+                                         f"before the latest fiscal year-end ({periods[-1].end}), so it is not used. "
+                                         "Per-share figures use diluted weighted-average shares instead.",
+                              item="shares_outstanding"))
+        shares = None
+
     return Fundamentals(
         cik=cik,
         entity_name=str(companyfacts.get("entityName") or ""),
         periods=periods,
         items=items,
         notes=notes,
-        shares_outstanding=_latest_shares(root, cik, as_of),
+        shares_outstanding=shares,
         retrieved_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
     )
 
