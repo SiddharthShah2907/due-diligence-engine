@@ -21,14 +21,20 @@ POS = "#6FAE8C"          # muted green
 NEG = "#C97B7B"          # muted red
 WARN = "#C9A961"         # muted amber
 
-SERIES = [ACCENT, SILVER, "#5A7BA6", "#9AA7B9", "#4A6286", "#B9C4D4", "#36507A", "#7F8DA3"]
+# Categorical series: the dataviz reference palette's dark steps, in its validated order (adjacent-pair CVD
+# ΔE ≥ 10.1, normal-vision ΔE ≥ 21.1, ≥ 3:1 on both ATLAS surfaces; checked with validate_palette.js).
+# Assign in this order, never cycled; charts with all-pairs comparisons (scatter) use at most the first three.
+SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
+CONTEXT = "#5E6B80"        # benchmark / reference lines: a gray, deliberately not a series colour
+# Diverging (polarity): blue ↔ red poles with a neutral gray midpoint.
+DIV_POS, DIV_MID, DIV_NEG = "#1F5FAF", "#262C36", "#A83A3C"
 
 FONT_UI = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
 FONT_NUM = "'IBM Plex Mono', 'SFMono-Regular', Menlo, Consolas, monospace"
 
 
 def register_plotly_template() -> None:
-    axis = dict(gridcolor="#18223A", zerolinecolor=BORDER_STRONG, linecolor=BORDER, tickcolor=BORDER,
+    axis = dict(gridcolor="#151E30", zerolinecolor=BORDER_STRONG, linecolor=BORDER, tickcolor=BORDER,
                 tickfont=dict(color=MUTED, size=11, family=FONT_NUM), title=dict(font=dict(color=MUTED, size=11)))
     pio.templates["atlas"] = go.layout.Template(layout=go.Layout(
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
@@ -40,6 +46,7 @@ def register_plotly_template() -> None:
         margin=dict(l=8, r=8, t=44, b=8),
         hoverlabel=dict(bgcolor=SURFACE_2, bordercolor=BORDER_STRONG, font=dict(family=FONT_NUM, color=TEXT, size=12)),
         title=dict(font=dict(size=13, color=SILVER), x=0, xanchor="left", y=0.98, yanchor="top"),
+        barcornerradius=4, bargap=0.3,
     ))
     pio.templates.default = "atlas"
 
@@ -55,6 +62,21 @@ table.at-table th.ttm, table.at-table td.ttm {{ border-left: 1px solid {ACCENT_D
 .at-term .cat {{ float: right; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: {FAINT}; }}
 .at-term .d {{ color: {SILVER}; font-size: .9rem; margin-top: .3rem; line-height: 1.5; }}
 .at-term .f {{ font-family: {FONT_NUM}; color: {ACCENT}; font-size: .8rem; margin-top: .35rem; }}
+.at-kpi.trend .row {{ display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }}
+.at-chip {{ font-family: {FONT_NUM}; font-size: .7rem; padding: .08rem .38rem; border-radius: 4px; white-space: nowrap;
+  border: 1px solid {BORDER}; color: {MUTED}; }}
+.at-chip.good {{ color: {POS}; border-color: #2F5541; background: rgba(111,174,140,0.08); }}
+.at-chip.bad {{ color: {NEG}; border-color: #5A3436; background: rgba(201,123,123,0.08); }}
+.at-spark {{ display: block; width: 100%; height: 30px; margin-top: .35rem; overflow: visible; }}
+.at-spark polyline {{ fill: none; stroke: {SERIES[0]}; stroke-width: 2px; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; stroke-linecap: round; }}
+.at-spark .dot {{ stroke: {TEXT}; stroke-width: 6px; stroke-linecap: round; vector-effect: non-scaling-stroke; }}
+.at-spark .z {{ stroke: {BORDER_STRONG}; stroke-width: 1px; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }}
+.at-spark.empty {{ height: 30px; }}
+.at-line {{ display: grid; grid-template-columns: auto 1fr; column-gap: .6rem; align-items: baseline;
+  padding: .45rem 0; border-bottom: 1px solid #151E30; font-size: .86rem; color: {TEXT}; }}
+.at-line em {{ grid-column: 2; font-style: normal; color: {FAINT}; font-size: .75rem; margin-top: .1rem; }}
+.at-kv.roomy {{ font-size: .86rem; gap: .5rem 1rem; }}
 .at-kv {{ display:grid; grid-template-columns:1fr auto; gap:.3rem .9rem; font-size:.82rem; margin:.2rem 0 .6rem; }}
 .at-kv span {{ color:{MUTED}; }}
 .at-kv b {{ color:{TEXT}; font-weight:500; text-align:right; }}
@@ -109,7 +131,7 @@ a:hover {{ text-decoration: underline; }}
 .at-strip .v {{ color: {TEXT}; font-family: {FONT_UI}; font-variant-numeric: tabular-nums; font-size: .9rem;
                margin-top: 2px; white-space: nowrap; }}
 .at-strip .v.big {{ font-family: {FONT_UI}; font-weight: 600; font-size: 1.0rem; }}
-.at-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 0;
+.at-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(max(170px, calc(100% / var(--cols, 5) - 1px)), 1fr)); gap: 0;
            background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 4px; overflow: hidden; margin-bottom: 1rem; }}
 .at-kpi {{ background: {SURFACE}; padding: .7rem .9rem .65rem .9rem; border-right: 1px solid {BORDER};
           border-bottom: 1px solid {BORDER}; margin: 0 -1px -1px 0; }}
@@ -149,6 +171,7 @@ table.at-table th:first-child, table.at-table td:first-child {{ text-align: left
 table.at-table td {{ text-align: right; padding: .36rem .6rem; border-bottom: 1px solid #151E30;
                     font-family: {FONT_NUM}; color: {TEXT}; white-space: nowrap; }}
 table.at-table td:first-child {{ font-family: {FONT_UI}; color: {SILVER}; white-space: normal; }}
+table.at-table tbody tr:nth-child(even) td {{ background: rgba(255,255,255,0.012); }}
 table.at-table tr:hover td {{ background: #101A2B; }}
 table.at-table tr.sub td:first-child {{ padding-left: 1.4rem; color: {MUTED}; }}
 table.at-table tr.total td {{ border-top: 1px solid {BORDER_STRONG}; font-weight: 600; }}
@@ -171,6 +194,10 @@ table.at-table td.wrap {{ white-space: normal; font-family: {FONT_UI}; text-alig
 .at-risk .h {{ display: flex; gap: .6rem; align-items: center; }}
 .at-risk .h .ttl {{ font-weight: 600; color: {TEXT}; font-size: .92rem; }}
 .at-risk .h .cat {{ color: {FAINT}; font-size: .74rem; margin-left: auto; }}
+.at-kpi {{ transition: background .12s ease; }}
+.at-kpi:hover {{ background: #101828; }}
+.stButton > button:focus-visible, .stDownloadButton > button:focus-visible, a:focus-visible,
+[data-baseweb="tab"]:focus-visible, summary:focus-visible {{ outline: 2px solid {ACCENT}; outline-offset: 2px; }}
 .at-empty {{ border: 1px dashed {BORDER_STRONG}; border-radius: 4px; padding: 1.4rem; color: {MUTED}; text-align: center;
             font-size: .88rem; }}
 </style>

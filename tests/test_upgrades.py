@@ -554,3 +554,67 @@ def test_glossary_search_is_case_insensitive_and_ranks_names_first():
 def test_every_analysis_page_has_a_guide():
     for page in ("company", "financials", "diligence", "valuation", "risk", "portfolio", "backtesting", "reports"):
         assert len(GUIDES[page]) >= 3, page
+
+
+# --- Upgrade 10: KPI trends (sparklines + YoY delta chips) -------------------------------------
+from atlas.analysis.highlights import item_trend, metric_trend  # noqa: E402
+from atlas.core.metrics import compute_metrics  # noqa: E402
+
+
+def test_item_trend_yoy_growth_and_direction(simple_company):
+    f = build_fundamentals(simple_company)
+    t = item_trend(f, "revenue", "Revenue")
+    assert t.value == pytest.approx(1000 * 1.1 ** 4)
+    assert t.delta == pytest.approx(0.10) and t.delta_text == "+10.0%" and t.good is True
+    assert len(t.history) == 5 and t.history[-1][0] == "FY2024"
+    lower = item_trend(f, "revenue", "Revenue", higher_is_better=False)
+    assert lower.good is False
+
+
+def test_metric_trend_reports_percentage_point_change(simple_company):
+    f = build_fundamentals(simple_company)
+    mt = compute_metrics(f)
+    t = metric_trend(mt, f, "operating_margin")
+    assert t.value == pytest.approx(0.2) and t.delta == pytest.approx(0.0, abs=1e-12)
+    assert t.delta_text == "+0.0pp" and t.good is None  # unchanged: neither good nor bad
+
+
+def test_trend_has_no_delta_across_a_gap_or_when_latest_missing():
+    cf = companyfacts({"Revenues": [annual(2020, 100.0), annual(2022, 130.0)]})
+    t = item_trend(build_fundamentals(cf), "revenue", "Revenue")
+    assert t.value == 130.0 and t.delta is None and t.delta_text == ""
+    cf2 = companyfacts({"Revenues": [annual(2023, 100.0), annual(2024, 110.0)],
+                        "NetIncomeLoss": [annual(2023, 5.0)]})
+    t2 = item_trend(build_fundamentals(cf2), "net_income", "Net income")
+    assert t2.value is None and t2.delta is None  # an older value is never shown as current
+
+
+def test_item_trend_negative_base_uses_absolute_change():
+    cf = companyfacts({"Revenues": [annual(2023, 100.0), annual(2024, 100.0)],
+                       "NetIncomeLoss": [annual(2023, -50e6), annual(2024, 20e6)]})
+    t = item_trend(build_fundamentals(cf), "net_income", "Net income")
+    assert t.delta == pytest.approx(70e6) and t.delta_text.startswith("+$70") and t.good is True
+
+
+# --- Overview and Valuation agree on the default DCF ---------------------------------------
+from atlas.analysis.dcf import WACCInputs, as_entered, default_assumptions, fade  # noqa: E402
+
+
+def test_as_entered_matches_valuation_widget_rounding(simple_company):
+    f = build_fundamentals(simple_company)
+    w = WACCInputs(risk_free=0.04251, equity_risk_premium=0.05, beta=1.0234, pre_tax_cost_of_debt=0.0512,
+                   tax_rate=0.2, equity_weight=0.86413)
+    base = default_assumptions(f, w.wacc)
+    a = as_entered(base, w)
+    r2 = lambda x: round(x * 100, 2) / 100  # noqa: E731  # what a %.2f percent widget holds
+    assert a.revenue_growth == fade(r2(base.revenue_growth[0]), r2(base.revenue_growth[-1]), len(base.revenue_growth))
+    assert a.tax_rate == r2(base.tax_rate) and a.terminal_growth == r2(base.terminal_growth)
+    expect = WACCInputs(risk_free=r2(0.04251), equity_risk_premium=0.05, beta=1.02, pre_tax_cost_of_debt=r2(0.0512),
+                        tax_rate=r2(base.tax_rate), equity_weight=r2(0.86413)).wacc
+    assert a.wacc == pytest.approx(expect, abs=1e-15)
+    assert a.base_revenue == base.base_revenue and a.diluted_shares == base.diluted_shares
+
+
+def test_grid_columns_fill_rows_evenly():
+    from atlas.ui.components import grid_columns
+    assert [grid_columns(n) for n in (1, 3, 5, 6, 7, 8, 9, 10, 12)] == [1, 3, 5, 3, 4, 4, 3, 5, 4]

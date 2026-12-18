@@ -238,7 +238,7 @@ def _dcf_tab(r) -> None:
                                      title="Enterprise value ($bn) — WACC × terminal growth", fmt="{:,.0f}",
                                      ref=res.enterprise_value / 1e9)
             st.plotly_chart(fig, config=charts.CFG, use_container_width=True)
-            st.caption("Shading: green above / red below " + ("the current price." if price else "the base case.")
+            st.caption("Shading: blue above / red below " + ("the current price." if price else "the base case.")
                        + " n/m where terminal growth is within 0.5pp of WACC.")
         with col2:
             labels = ["PV<br>FCF", "PV<br>TV", "EV", "Net<br>debt", "NCI", "Equity"]
@@ -315,7 +315,7 @@ def _comps_tab(r) -> None:
             if pts:
                 fig = charts.hbar([p[0] for p in pts], [p[1] * 100 for p in pts], title=label, suffix="%",
                                   text=[f"{p[1] * 100:.1f}%" for p in pts])
-                fig.update_traces(marker_color=["#7C9CC9" if p[2] else "#3D4A60" for p in pts][::-1])
+                fig.update_traces(marker_color=[charts.T.SERIES[0] if p[2] else "#3D4A60" for p in pts][::-1])
                 st.plotly_chart(fig, config=charts.CFG, use_container_width=True)
 
 

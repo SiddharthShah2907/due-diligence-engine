@@ -72,8 +72,68 @@ def kpi(label: str, value: str, sub: str = "", kind: Optional[str] = None, title
             f'<div class="v">{e(value)}</div><div class="s">{e(sub)}</div></div>')
 
 
-def kpi_grid(cards: Iterable[str]) -> None:
-    html(f'<div class="at-grid">{"".join(cards)}</div>')
+def sparkline(values: list[Optional[float]]) -> str:
+    """Inline SVG trend line (2px, gaps left as gaps) with the latest point marked."""
+    pts = [(i, v) for i, v in enumerate(values) if v is not None]
+    if len(pts) < 2:
+        return '<div class="at-spark empty"></div>'
+    lo, hi = min(v for _, v in pts), max(v for _, v in pts)
+    span = (hi - lo) or 1.0
+    n = max(len(values) - 1, 1)
+
+    def xy(i: int, v: float) -> str:
+        return f"{i / n * 100:.2f},{24 - (v - lo) / span * 20:.2f}"
+    segs, cur = [], []
+    for i, v in enumerate(values):
+        if v is None:
+            if len(cur) > 1:
+                segs.append(cur)
+            cur = []
+        else:
+            cur.append(xy(i, v))
+    if len(cur) > 1:
+        segs.append(cur)
+    lines = "".join(f'<polyline points="{" ".join(sg)}" />' for sg in segs)
+    zero = ""
+    if lo < 0 < hi:
+        zy = 24 - (0 - lo) / span * 20
+        zero = f'<line class="z" x1="0" x2="100" y1="{zy:.2f}" y2="{zy:.2f}" />'
+    lx, ly = xy(*pts[-1]).split(",")
+    dot = f'<line class="dot" x1="{lx}" y1="{ly}" x2="{lx}" y2="{ly}" />'
+    return (f'<svg class="at-spark" viewBox="-3 0 106 28" preserveAspectRatio="none" aria-hidden="true">'
+            f"{zero}{lines}{dot}</svg>")
+
+
+def kpi_trend(t, fmt_hist=None, sub: str = "") -> str:
+    """KPI tile with sparkline and a year-on-year change chip. ``t`` is an analysis.highlights.KpiTrend."""
+    fmt_hist = fmt_hist or (lambda v: f"{v:,.2f}")
+    hover = " · ".join(f"{lbl} {fmt_hist(v) if v is not None else '—'}" for lbl, v in t.history)
+    tag = kind_tag(t.kind) if t.kind else ""
+    if t.delta_text:
+        arrow = "▲" if (t.delta or 0) > 0 else ("▼" if (t.delta or 0) < 0 else "■")
+        cls = {True: "good", False: "bad", None: "flat"}[t.good]
+        verdict = {True: "favourable", False: "unfavourable", None: "unchanged or neutral"}[t.good]
+        chip = f'<span class="at-chip {cls}" title="Change vs prior fiscal year ({verdict})">{arrow} {e(t.delta_text)}</span>'
+    else:
+        chip = '<span class="at-chip flat" title="No consecutive prior year to compare">no YoY</span>'
+    return (f'<div class="at-kpi trend" title="{e(t.citation)}"><div class="k"><span>{e(t.label)}</span>{tag}</div>'
+            f'<div class="row"><div class="v">{e(t.display)}</div>{chip}</div>'
+            f'<div title="{e(hover)}">{sparkline([v for _, v in t.history])}</div>'
+            f'<div class="s">{e(sub or (t.history[0][0] + " – " + t.history[-1][0] if t.history else ""))}</div></div>')
+
+
+def grid_columns(n: int) -> int:
+    """Columns per row that fill rows evenly: 8 tiles -> 4 + 4 rather than 5 + 3."""
+    if n <= 5:
+        return max(n, 1)
+    return {6: 3, 9: 3}.get(n) or min((5, 4, 3), key=lambda c: ((-n) % c, -c))
+
+
+def kpi_grid(cards: Iterable[str], cols: Optional[int] = None) -> None:
+    """At most ``cols`` tiles per row (chosen to balance rows when omitted); fewer when the column is narrow."""
+    cards = list(cards)
+    n = cols or grid_columns(len(cards))
+    html(f'<div class="at-grid" style="--cols:{n}">{"".join(cards)}</div>')
 
 
 def fact_kpi(label: str, fact: Optional[Fact], formatter=fmt.money, sub: str = "") -> str:

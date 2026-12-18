@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 import pandas as pd
@@ -20,6 +21,13 @@ def _base(height: int = 300, title: str = "") -> go.Figure:
     return fig
 
 
+def _short_years(fig: go.Figure, x: list[str]) -> None:
+    """Show FY2019 as FY19 on crowded category axes so labels stay horizontal; hovers keep the full label."""
+    if len(x) > 6:
+        fig.update_xaxes(tickmode="array", tickvals=x, ticktext=[re.sub(r"^FY20(\d\d)$", r"FY\1", v) for v in x],
+                         tickangle=0)
+
+
 def bars_by_period(f: Fundamentals, keys: list[tuple[str, str]], n: int = 10, title: str = "",
                    height: int = 300) -> go.Figure:
     fig = _base(height, title)
@@ -31,12 +39,18 @@ def bars_by_period(f: Fundamentals, keys: list[tuple[str, str]], n: int = 10, ti
             continue
         fig.add_bar(x=x, y=[None if v is None else v / 1e9 for v in ys], name=label,
                     marker_color=T.SERIES[i % len(T.SERIES)], hovertemplate="%{x}: $%{y:,.2f}bn<extra>" + label + "</extra>")
-    fig.update_layout(barmode="group", bargap=0.25, yaxis_title="USD bn")
+    fig.update_layout(barmode="group", bargap=0.25, yaxis_title="USD bn", showlegend=len(fig.data) > 1)
+    if len(fig.data) == 1:
+        ys = list(fig.data[0].y)
+        if ys and ys[-1] is not None:
+            fig.add_annotation(x=x[-1], y=ys[-1], text=f"${ys[-1]:,.1f}bn", showarrow=False, yanchor="bottom", yshift=4,
+                               font=dict(size=11, color=T.TEXT, family=T.FONT_NUM))
+    _short_years(fig, x)
     return fig
 
 
 def metric_lines(table, keys: list[str], n: int = 10, title: str = "", height: int = 300,
-                 pct: bool = True) -> go.Figure:
+                 pct: bool = True, end_labels: bool = False) -> go.Figure:
     fig = _base(height, title)
     periods = table.periods[-n:]
     x = [p.label for p in periods]
@@ -51,13 +65,20 @@ def metric_lines(table, keys: list[str], n: int = 10, title: str = "", height: i
                         connectgaps=False,
                         hovertemplate="%{x}: %{y:,.1f}" + ("%" if m.fmt == "pct" else ("x" if m.fmt == "x" else "")) +
                                       "<extra>" + m.label + "</extra>")
+        last = next(((xx, yy) for xx, yy in zip(reversed(x), reversed(ys)) if yy is not None), None)
+        if end_labels and last is not None:
+            fig.add_annotation(x=last[0], y=last[1] * scale, text=f"{last[1] * scale:,.1f}" + ("%" if m.fmt == "pct" else ""),
+                               showarrow=False, xanchor="left", xshift=8, font=dict(size=11, color=T.TEXT, family=T.FONT_NUM))
+    if end_labels:
+        fig.update_layout(margin=dict(r=48))
     if pct:
         fig.update_layout(yaxis_ticksuffix="%")
+    _short_years(fig, x)
     return fig
 
 
 def hbar(labels: list[str], values: list[float], title: str = "", height: Optional[int] = None,
-         suffix: str = "", color: str = T.ACCENT, text: Optional[list[str]] = None) -> go.Figure:
+         suffix: str = "", color: str = T.SERIES[0], text: Optional[list[str]] = None) -> go.Figure:
     fig = _base(height or max(160, 34 * len(labels) + 60), title)
     fig.add_bar(y=labels[::-1], x=values[::-1], orientation="h", marker_color=color,
                 text=(text[::-1] if text else None), textposition="outside", cliponaxis=False,
@@ -74,7 +95,7 @@ def heatmap(z, x_labels: list[str], y_labels: list[str], title: str = "", fmt: s
     fig = _base(height, title)
     fig.add_heatmap(z=zz, x=x_labels, y=y_labels, text=text, texttemplate="%{text}",
                     textfont=dict(family=T.FONT_NUM, size=12, color=T.TEXT),
-                    colorscale=[[0, "#5E2F35"], [0.5, "#16223A"], [1, "#2F5E4A"]], zmid=0 if ref else None,
+                    colorscale=[[0, T.DIV_NEG], [0.5, T.DIV_MID], [1, T.DIV_POS]], zmid=0 if ref else None,
                     showscale=False, hoverinfo="skip", xgap=2, ygap=2)
     fig.update_layout(xaxis=dict(side="bottom", showgrid=False, type="category"),
                       yaxis=dict(showgrid=False, autorange="reversed", type="category"), margin=dict(l=8, r=8, t=44, b=8))
@@ -85,8 +106,8 @@ def waterfall(labels: list[str], values: list[float], measures: list[str], title
     fig = _base(height, title)
     fig.add_waterfall(x=labels, y=[v / 1e9 for v in values], measure=measures,
                       connector=dict(line=dict(color=T.BORDER_STRONG, width=1)),
-                      increasing=dict(marker=dict(color=T.ACCENT_DEEP)), decreasing=dict(marker=dict(color="#7A4B4B")),
-                      totals=dict(marker=dict(color=T.ACCENT)),
+                      increasing=dict(marker=dict(color=T.SERIES[0])), decreasing=dict(marker=dict(color=T.DIV_NEG)),
+                      totals=dict(marker=dict(color=T.SILVER)),
                       text=[("-" if v < 0 else "") + f"${abs(v) / 1e9:,.1f}bn" for v in values], textposition="outside",
                       textfont=dict(family=T.FONT_NUM, size=10, color=T.MUTED), cliponaxis=False,
                       hovertemplate="$%{y:,.2f}bn<extra></extra>")
@@ -114,7 +135,7 @@ def beta_scatter(pairs, est, height: int = 260) -> go.Figure:
     fig = _base(height)
     x, y = pairs["x"] * 100, pairs["y"] * 100
     fig.add_scatter(x=x, y=y, mode="markers", name="Monthly returns", showlegend=False,
-                    marker=dict(size=6, color=T.ACCENT, opacity=0.7),
+                    marker=dict(size=8, color=T.SERIES[0], opacity=0.75, line=dict(color=T.BG, width=1)),
                     customdata=[d.strftime("%Y-%m") for d in pairs.index],
                     hovertemplate="%{customdata}<br>Benchmark %{x:.1f}% · Stock %{y:.1f}%<extra></extra>")
     lo, hi = float(x.min()), float(x.max())
@@ -134,7 +155,7 @@ def scenario_range(values: dict[str, float], price: Optional[float], weighted: O
     lo, hi = values["Bear"], values["Bull"]
     fig.add_scatter(x=[lo, hi], y=[0, 0], mode="lines", line=dict(color=T.BORDER_STRONG, width=10),
                     hoverinfo="skip", showlegend=False)
-    colors = {"Bear": T.NEG, "Base": T.ACCENT, "Bull": T.POS}
+    colors = {"Bear": T.DIV_NEG, "Base": T.SILVER, "Bull": T.SERIES[0]}
     for name, v in values.items():
         fig.add_scatter(x=[v], y=[0], mode="markers+text", text=[f"{name}<br>${v:,.2f}"], textposition="top center",
                         marker=dict(size=13, color=colors[name], line=dict(color=T.BG, width=2)),
@@ -154,8 +175,8 @@ def scenario_range(values: dict[str, float], price: Optional[float], weighted: O
     return fig
 
 
-_EVENT_STYLE = {"10-K": ("diamond", T.WARN), "20-F": ("diamond", T.WARN), "10-Q": ("circle", T.SILVER),
-                "8-K": ("triangle-up", T.ACCENT)}
+_EVENT_STYLE = {"10-K": ("diamond", T.SERIES[1]), "20-F": ("diamond", T.SERIES[1]), "10-Q": ("circle", T.SILVER),
+                "8-K": ("triangle-up", T.SERIES[2])}
 
 
 def price_with_events(stock, bench, ticker: str, events: list[dict], bench_name: str = "SPY",
@@ -165,9 +186,9 @@ def price_with_events(stock, bench, ticker: str, events: list[dict], bench_name:
     common = stock.dropna().index.intersection(bench.dropna().index)
     s = stock.loc[common] / stock.loc[common].iloc[0] * 100
     b = bench.loc[common] / bench.loc[common].iloc[0] * 100
-    fig.add_scatter(x=b.index, y=b, name=bench_name, mode="lines", line=dict(width=1.4, color=T.FAINT),
+    fig.add_scatter(x=b.index, y=b, name=bench_name, mode="lines", line=dict(width=1.5, color=T.CONTEXT),
                     hovertemplate="%{x|%d %b %Y}: %{y:,.1f}<extra>" + bench_name + "</extra>")
-    fig.add_scatter(x=s.index, y=s, name=ticker, mode="lines", line=dict(width=2, color=T.ACCENT),
+    fig.add_scatter(x=s.index, y=s, name=ticker, mode="lines", line=dict(width=2, color=T.SERIES[0]),
                     hovertemplate="%{x|%d %b %Y}: %{y:,.1f}<extra>" + ticker + "</extra>")
     for form in ("10-K", "10-Q", "8-K"):
         evs = [e for e in events if (e["form"] == form or (form == "10-K" and e["form"] == "20-F"))]

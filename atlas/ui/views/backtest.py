@@ -87,11 +87,11 @@ def _results(res, bench: str) -> None:
         series = {"Portfolio": res.equity}
         if res.benchmark_equity is not None:
             series[f"Benchmark ({bench})"] = res.benchmark_equity
-        st.plotly_chart(charts.lines(series, title="Growth of 100 (after costs)", colors=[T.ACCENT, T.SILVER]),
+        st.plotly_chart(charts.lines(series, title="Growth of 100 (after costs)", colors=[T.SERIES[0], T.CONTEXT]),
                         config=charts.CFG, use_container_width=True)
     with col2:
         st.plotly_chart(charts.lines({"Drawdown": res.drawdown}, title="Drawdown", pct=True, height=340,
-                                     colors=["#C97B7B"]), config=charts.CFG, use_container_width=True)
+                                     colors=[T.DIV_NEG]), config=charts.CFG, use_container_width=True)
     col1, col2 = st.columns([1.6, 1], gap="large")
     with col1:
         c.section("Performance statistics")

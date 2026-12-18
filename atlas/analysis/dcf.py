@@ -288,6 +288,30 @@ def probability_weighted(sc: list[Scenario], weights: list[float]) -> Optional[f
     return sum(w * v for w, v in pairs) / total
 
 
+def _pct2(x: float) -> float:
+    """What a two-decimal percentage input holds: 0.032391 -> 0.0324."""
+    return round(x * 100, 2) / 100
+
+
+def as_entered(a: DCFAssumptions, w: WACCInputs) -> DCFAssumptions:
+    """The default case exactly as the Valuation page's inputs hold it before anyone edits them.
+
+    Percent inputs keep two decimals, beta keeps two, growth and margin fade linearly between the
+    rounded first and last years, and WACC is rebuilt by CAPM from the rounded inputs with the
+    rounded operating tax rate. Other pages use this so they quote the same default value per share.
+    """
+    n = len(a.revenue_growth)
+    tax = _pct2(a.tax_rate)
+    wi = WACCInputs(risk_free=_pct2(w.risk_free), equity_risk_premium=_pct2(w.equity_risk_premium),
+                    beta=round(w.beta, 2), pre_tax_cost_of_debt=_pct2(w.pre_tax_cost_of_debt), tax_rate=tax,
+                    equity_weight=_pct2(w.equity_weight))
+    return replace(a, revenue_growth=fade(_pct2(a.revenue_growth[0]), _pct2(a.revenue_growth[-1]), n),
+                   ebitda_margin=fade(_pct2(a.ebitda_margin[0]), _pct2(a.ebitda_margin[-1]), n),
+                   da_pct_revenue=_pct2(a.da_pct_revenue), capex_pct_revenue=_pct2(a.capex_pct_revenue),
+                   nwc_pct_incremental_revenue=_pct2(a.nwc_pct_incremental_revenue), tax_rate=tax,
+                   wacc=wi.wacc, terminal_growth=_pct2(a.terminal_growth))
+
+
 def fade(start: float, end: float, n: int) -> list[float]:
     if n == 1:
         return [start]
