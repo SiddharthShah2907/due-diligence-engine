@@ -21,11 +21,11 @@ from ..analysis.market_snapshot import MarketSnapshot, build_market_snapshot
 from ..core.concepts import is_financial_sic, sector_for_sic
 from ..core.fundamentals import build_fundamentals
 from ..core.metrics import MetricTable, Trend, all_trends, compute_metrics
-from ..core.models import DataNote, Fundamentals
+from ..core.models import REPORTED, DataNote, Fact, Fundamentals
 from ..core.ttm import TTMSet, build_ttm
 from ..data.market import Quote, get_quote
 from ..data.sec import CompanyProfile, CompanyRef, DataUnavailable, SECClient, get_sec_client
-from ..data.xbrl_instance import FinanceArm, RevenueComposition, finance_arm, revenue_composition
+from ..data.xbrl_instance import FinanceArm, RevenueComposition, class_shares, finance_arm, revenue_composition
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +71,61 @@ class CompanyResearch:
         return self
 
 
+CLASS_MATCH_TOL = 0.15     # a class's diluted shares × price must be within 15% of the quoted market cap
+
+
+def pick_share_class(classes, price: Optional[float], market_cap: Optional[float]):
+    """The share class whose diluted share count, at the quoted price, reproduces the quoted market cap.
+
+    For multi-class issuers the as-converted count of the listed class (e.g. Visa class A) does this; any
+    other class misses by a wide margin. Without a price and market cap there is nothing to check
+    against, so no class is chosen.
+    """
+    if not (price and market_cap and classes):
+        return None
+    best = min(classes, key=lambda c: abs(c.diluted_shares * price / market_cap - 1))
+    return best if abs(best.diluted_shares * price / market_cap - 1) <= CLASS_MATCH_TOL else None
+
+
+def _fill_class_shares(research: "CompanyResearch", client: SECClient, filing) -> None:
+    """Multi-class issuers (Visa, Berkshire) tag diluted shares only per class, so the latest year has no
+    share count and no per-share value. Take the class whose count matches the quoted market cap."""
+    f = research.fundamentals
+    p = f.latest_period()
+    q = research.quote
+    if p is None or f.value("diluted_shares") is not None or q is None or filing.report_date != p.end:
+        return
+    try:
+        classes = class_shares(client, filing)
+    except Exception:
+        log.exception("class share parse failed")
+        return
+    c = pick_share_class(classes, q.price, q.market_cap)
+    if c is None:
+        if len(classes) > 1:
+            f.notes.append(DataNote("warning", "Diluted shares are reported only per share class ("
+                                    + ", ".join(x.label for x in classes) + ") and none matches the quoted market "
+                                    "capitalisation, so per-share figures are not shown.", item="diluted_shares"))
+        return
+    base = dict(kind=REPORTED, period_end=p.end, period_start=p.start, form=filing.form,
+                accession=filing.accession, filed=filing.filing_date, cik=research.ref.cik)
+    basic = c.basis == "basic"
+    shares_tag = "WeightedAverageNumberOfSharesOutstandingBasic" if basic else "WeightedAverageNumberOfDilutedSharesOutstanding"
+    eps_tag = "EarningsPerShareBasic" if basic else "EarningsPerShareDiluted"
+    f.items.setdefault("diluted_shares", {})[p.end] = Fact(
+        value=c.diluted_shares, concept=f"us-gaap:{shares_tag} [{c.member}]", unit="shares", **base)
+    if c.eps_diluted is not None and f.value("eps_diluted") is None:
+        f.items.setdefault("eps_diluted", {})[p.end] = Fact(
+            value=c.eps_diluted, concept=f"us-gaap:{eps_tag} [{c.member}]", unit="USD/shares", **base)
+    f.notes.append(DataNote("info", f"Shares are reported per share class; ATLAS uses {c.label} "
+                            f"({c.diluted_shares / 1e6:,.0f}m {c.basis} shares, from the 10-K's XBRL"
+                            + ("; no diluted figure is reported, so basic shares stand in for diluted" if basic else "")
+                            + "), the class whose "
+                            "count at the quoted price reproduces the market capitalisation within "
+                            f"{CLASS_MATCH_TOL * 100:.0f}%. Other classes: "
+                            + (", ".join(x.label for x in classes if x is not c) or "none") + ".", item="diluted_shares"))
+
+
 def load_company(query: str, *, client: Optional[SECClient] = None, with_market: bool = True,
                  with_text: bool = True, with_mix: bool = True) -> CompanyResearch:
     client = client or get_sec_client()
@@ -109,8 +164,10 @@ def load_company(query: str, *, client: Optional[SECClient] = None, with_market:
             research.quote_error = f"Market data error: {exc.__class__.__name__}"
     else:
         research.quote_error = "Market data not requested."
-    research.market = build_market_snapshot(fundamentals, research.quote)
     filing = research.latest_annual_filing
+    if with_mix and filing is not None:
+        _fill_class_shares(research, client, filing)
+    research.market = build_market_snapshot(fundamentals, research.quote)
     if filing is None:
         research.filing_error = "No 10-K / 20-F annual report in the SEC filing index."
         research.revenue_mix_error = research.filing_error

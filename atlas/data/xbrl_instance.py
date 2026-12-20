@@ -478,3 +478,55 @@ def finance_arm(client: SECClient, filing: FilingRef) -> Optional[FinanceArm]:
     if fa is not None:
         fa.accession = filing.accession
     return fa
+
+
+# --- Per-class share counts (multi-class issuers) -----------------------------------------------
+@dataclass
+class ClassShares:
+    member: str
+    label: str
+    diluted_shares: float
+    eps_diluted: Optional[float] = None
+    basis: str = "diluted"            # "basic" when the class reports no diluted figure (Berkshire)
+
+
+def parse_class_shares(xml: str, end: str) -> list[ClassShares]:
+    """Diluted weighted shares (and diluted EPS) per share class for the fiscal year ending ``end``.
+
+    Issuers such as Visa and Berkshire Hathaway tag these only by class, so companyfacts (which holds
+    undimensioned facts) has no total. The figures are returned per class; which one matches the listed
+    security is decided by the caller.
+    """
+    shares: dict[str, float] = {}
+    eps: dict[str, float] = {}
+    basic: dict[str, float] = {}
+    basic_eps: dict[str, float] = {}
+    for x in _facts_ending(xml, end):
+        if not (x.standard and x.start and _annual(x.start, end) and len(x.dims) == 1):
+            continue
+        axis, member = x.dims[0]
+        if "ClassOfStock" not in axis:
+            continue
+        if x.local == "WeightedAverageNumberOfDilutedSharesOutstanding":
+            shares.setdefault(member, x.value)
+        elif x.local == "EarningsPerShareDiluted":
+            eps.setdefault(member, x.value)
+        elif x.local == "WeightedAverageNumberOfSharesOutstandingBasic":
+            basic.setdefault(member, x.value)
+        elif x.local == "EarningsPerShareBasic":
+            basic_eps.setdefault(member, x.value)
+    out = []
+    for member in list(shares) + [m for m in basic if m not in shares]:
+        dil = member in shares
+        sh = shares[member] if dil else basic[member]
+        if sh > 0:
+            label = re.sub(r"^(Common|Equivalent) ?", "", humanize_member(member)).strip() or member
+            out.append(ClassShares(member, label, sh, eps.get(member) if dil else basic_eps.get(member),
+                                   "diluted" if dil else "basic"))
+    return out
+
+
+def class_shares(client: SECClient, filing: FilingRef) -> list[ClassShares]:
+    url = _instance_url(client, filing)
+    xml = client._get(url, "xbrl_instance", 30 * 86400, as_json=False)
+    return parse_class_shares(xml, filing.report_date)

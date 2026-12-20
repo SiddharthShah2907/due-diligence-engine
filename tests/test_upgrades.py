@@ -1059,3 +1059,40 @@ def test_inline_bold_risk_headings_become_their_own_lines():
     assert heads[0] in text.split("\n")
     fil = FilingRef(form="10-K", filing_date="", report_date="", accession="", primary_document="")
     assert [e.text for e in _risk_headings(text, fil)] == heads
+
+
+def _visa_xml():
+    ax = "us-gaap:StatementClassOfStockAxis"
+    x = _XBRL_HEAD
+    for m, sh, eps in (("CommonClassAMember", 1907e6, 12.32), ("CommonClassCMember", 12e6, 49.30)):
+        x += _dur_ctx(m, "2024-10-01", "2025-09-30", ax, f"us-gaap:{m}")
+        x += _fact("WeightedAverageNumberOfDilutedSharesOutstanding", m, sh) + _fact("EarningsPerShareDiluted", m, eps)
+    return x + "</xbrl>"
+
+
+def test_class_shares_parsed_per_class():
+    from atlas.data.xbrl_instance import parse_class_shares
+    cs = {c.member: c for c in parse_class_shares(_visa_xml(), "2025-09-30")}
+    assert cs["CommonClassAMember"].diluted_shares == 1907e6 and cs["CommonClassAMember"].eps_diluted == 12.32
+    assert cs["CommonClassCMember"].label == "Class C"
+
+
+def test_pick_class_needs_a_market_cap_match():
+    from atlas.data.xbrl_instance import parse_class_shares
+    from atlas.services.research import pick_share_class
+    cs = parse_class_shares(_visa_xml(), "2025-09-30")
+    assert pick_share_class(cs, price=428.0, market_cap=798e9).member == "CommonClassAMember"   # 816bn, +2%
+    assert pick_share_class(cs, price=428.0, market_cap=500e9) is None                        # no class within 15%
+    assert pick_share_class(cs, price=None, market_cap=798e9) is None                         # nothing to check against
+
+
+def test_class_shares_fall_back_to_basic_berkshire_style():
+    from atlas.data.xbrl_instance import parse_class_shares
+    ax = "us-gaap:StatementClassOfStockAxis"
+    x = _XBRL_HEAD
+    for m, sh, eps in (("EquivalentClassAMember", 1438223.0, 46563.0), ("EquivalentClassBMember", 2157335139.0, 31.04)):
+        x += _dur_ctx(m, "2025-01-01", "2025-12-31", ax, f"brk:{m}")
+        x += _fact("WeightedAverageNumberOfSharesOutstandingBasic", m, sh) + _fact("EarningsPerShareBasic", m, eps)
+    cs = {c.label: c for c in parse_class_shares(x + "</xbrl>", "2025-12-31")}
+    assert cs["Class B"].basis == "basic" and cs["Class B"].diluted_shares == 2157335139.0
+    assert cs["Class B"].eps_diluted == 31.04
