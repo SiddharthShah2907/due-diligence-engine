@@ -1,5 +1,5 @@
 # ATLAS runtime
-streamlit>=1.40          # st.navigation / st.Page / st.logo
+streamlit>=1.51,<2      # width="stretch" on charts (1.51+); tested on 1.68
 pandas>=2.1
 numpy>=1.26
 plotly>=5.20

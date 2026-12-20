@@ -60,7 +60,6 @@ def _a(**kw):
 
 def test_dcf_one_year_by_hand():
     r = run_dcf(_a())
-    rev = 1100.0
     ebitda, da = 220.0, 55.0
     ebit = ebitda - da
     nopat = ebit * 0.75

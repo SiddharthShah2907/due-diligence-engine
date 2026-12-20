@@ -164,7 +164,7 @@ def sidebar() -> None:
         if st.session_state.get("link_error"):
             st.warning(st.session_state["link_error"], icon=":material/link_off:")
         if not active_ticker():
-            if st.button(f"Load demonstration company ({DEMO_TICKER})", use_container_width=True):
+            if st.button(f"Load demonstration company ({DEMO_TICKER})", width="stretch"):
                 set_ticker(DEMO_TICKER)
                 st.rerun()
         recent = [t for t in st.session_state.get("recent", []) if t != active_ticker()]
@@ -172,7 +172,7 @@ def sidebar() -> None:
             c.html('<div class="at-eyebrow" style="margin-top:.9rem">Recently viewed</div>')
             cols = st.columns(3)
             for i, t in enumerate(recent[:6]):
-                if cols[i % 3].button(t, key=f"recent_{t}", use_container_width=True):
+                if cols[i % 3].button(t, key=f"recent_{t}", width="stretch"):
                     set_ticker(t)
                     st.rerun()
 

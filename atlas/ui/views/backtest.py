@@ -87,10 +87,10 @@ def _results(res, bench: str) -> None:
         if res.benchmark_equity is not None:
             series[f"Benchmark ({bench})"] = res.benchmark_equity
         st.plotly_chart(charts.lines(series, title="Growth of 100 (after costs)", colors=[T.SERIES[0], T.CONTEXT]),
-                        config=charts.CFG, use_container_width=True)
+                        config=charts.CFG, width="stretch")
     with col2:
         st.plotly_chart(charts.lines({"Drawdown": res.drawdown}, title="Drawdown", pct=True, height=340,
-                                     colors=[T.DIV_NEG]), config=charts.CFG, use_container_width=True)
+                                     colors=[T.DIV_NEG]), config=charts.CFG, width="stretch")
     col1, col2 = st.columns([1.6, 1], gap="large")
     with col1:
         c.section("Performance statistics")
@@ -111,7 +111,7 @@ def _portfolio_tab() -> None:
     df = pd.DataFrame([{"Ticker": k, "Weight (%)": round(v / tot * 100, 2)} for k, v in default.items()])
     col1, col2 = st.columns([1, 1.6], gap="large")
     with col1:
-        edited = st.data_editor(df, num_rows="dynamic", hide_index=True, use_container_width=True, key="bt_editor",
+        edited = st.data_editor(df, num_rows="dynamic", hide_index=True, width="stretch", key="bt_editor",
                                 column_config={"Weight (%)": st.column_config.NumberColumn(min_value=0.0, max_value=100.0)})
         bench = st.text_input("Benchmark ticker", "SPY", max_chars=10).strip().upper()
     with col2:

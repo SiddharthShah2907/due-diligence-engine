@@ -19,7 +19,7 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from ..analysis.dcf import DCFAssumptions
+from ..analysis.dcf import DCFAssumptions, DCFError, reasonableness, run_dcf
 from ..core.metrics import METRICS
 from ..core.models import Fact
 from ..core.statements import BALANCE, CASHFLOW, INCOME
@@ -225,8 +225,9 @@ def _dcf_sheet(wb: Workbook, research, a: Optional[DCFAssumptions]) -> None:
         ("PV of terminal value ($m)", f"=B{{tv}}/(1+$B${r_wacc})^{last}{row['Year number']}", NUM_M),
         ("Enterprise value ($m)", "=B{sum}+B{pvtv}", NUM_M),
         ("Equity value ($m)", f"=B{{ev}}-$B${r_nd}-$B${r_nci}", NUM_M),
-        ("Value per share ($)", f'=IF($B${r_sh}>0,B{{eq}}/$B${r_sh},"n/a")', NUM_PS),
-        ("Upside vs current price", f'=IF($B${r_px}>0,B{{ps}}/$B${r_px}-1,"n/a")', PCT),
+        ("Value per share ($)", f'=IF($B${r_sh}<=0,"n/a",IF(B{{eq}}<=0,"n/m (negative equity value)",B{{eq}}/$B${r_sh}))',
+         NUM_PS),
+        ("Upside vs current price", f'=IF(AND(ISNUMBER(B{{ps}}),$B${r_px}>0),B{{ps}}/$B${r_px}-1,"n/a")', PCT),
         ("Terminal value share of EV", "=B{pvtv}/B{ev}", PCT),
         ("Implied exit multiple (TV / final EBITDA)",
          f'=IF({last}{row["EBITDA"]}>0,B{{tv}}/{last}{row["EBITDA"]},"n/m")', MULT),
@@ -246,6 +247,23 @@ def _dcf_sheet(wb: Workbook, research, a: Optional[DCFAssumptions]) -> None:
                                       "reported history, not company guidance.").font = F_SUB
     for i, w in enumerate(a.warnings, start=1):
         ws.cell(row=note + i, column=1, value=f"Data gap: {w}").font = Font(name=FONT, size=9, color="C00000")
+    checks = _checks(research, a, price)
+    if checks:
+        at = note + len(a.warnings) + 2
+        ws.cell(row=at, column=1, value="Reasonableness checks on the inputs as exported (they do not update "
+                                        "when you edit inputs; the numbers above are unchanged)").font = F_BOLD
+        for i, k in enumerate(checks, start=1):
+            ws.cell(row=at + i, column=1, value=f"{k.title}: {k.text}").font = Font(name=FONT, size=9, color="9C5700")
+
+
+def _checks(research, a: DCFAssumptions, price: Optional[float]) -> list:
+    """The Valuation page's reasonableness checks, so the workbook carries the same warnings as the app."""
+    try:
+        res = run_dcf(a)
+    except DCFError:
+        return []
+    ev_ebitda = research.market.multiple("ev_ebitda") if research.market else None
+    return reasonableness(res, price, ev_ebitda, getattr(research, "is_financial", False))
 
 
 def _cover(wb: Workbook, research, a: Optional[DCFAssumptions]) -> None:

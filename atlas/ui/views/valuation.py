@@ -61,7 +61,7 @@ def _beta_panel(est, pairs, msg: str, snap) -> None:
         c.html('<div class="at-kv">' + "".join(f'<span>{c.e(k)}</span><b class="at-num">{c.e(v)}</b>' for k, v in rows)
                + "</div>")
         if pairs is not None and len(pairs):
-            st.plotly_chart(charts.beta_scatter(pairs, est), use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(charts.beta_scatter(pairs, est), width="stretch", config={"displayModeBar": False})
         st.caption(f"Monthly total returns from Yahoo Finance adjusted closes, regressed on {est.benchmark}. "
                    "Blume adjustment = 0.67 × raw + 0.33 (betas tend to revert towards 1). A low R² means the market "
                    "explains little of this stock's movement, so treat the estimate as rough.")
@@ -112,7 +112,7 @@ def _implied_and_scenarios(a: DCFAssumptions, res, price, pfx: str) -> None:
         c.html(c.simple_table(["Case", "Changes vs base", "Value", "vs price"], rows, classes))
         vals = {s_.name: s_.result.per_share for s_ in sc if s_.result and s_.result.per_share is not None}
         if len(vals) == 3:
-            st.plotly_chart(charts.scenario_range(vals, price, wv), config=charts.CFG, use_container_width=True)
+            st.plotly_chart(charts.scenario_range(vals, price, wv), config=charts.CFG, width="stretch")
         st.caption(f"Shifts apply to every projected year: growth ±{SCENARIO_SHIFTS['growth'] * 100:.0f}pp, EBITDA "
                    f"margin ±{SCENARIO_SHIFTS['margin'] * 100:.0f}pp, WACC ∓{SCENARIO_SHIFTS['wacc'] * 100:.1f}pp. "
                    "The weights are your judgement, not probabilities ATLAS has estimated.")
@@ -149,7 +149,7 @@ def _dcf_tab(r) -> None:
                 pfx = f"dcf_{t}_ttm_"
     why = base.rationale
     with left:
-        if st.button("Reset to historical defaults", use_container_width=True):
+        if st.button("Reset to historical defaults", width="stretch"):
             for k in [k for k in st.session_state if k.startswith(pfx)]:
                 del st.session_state[k]
             st.rerun()
@@ -267,7 +267,7 @@ def _dcf_tab(r) -> None:
                                      [fmt.pct(g, 2) for g in gs], [fmt.pct(w, 2) for w in waccs],
                                      title="Enterprise value ($bn) — WACC × terminal growth", fmt="{:,.0f}",
                                      ref=res.enterprise_value / 1e9)
-            st.plotly_chart(fig, config=charts.CFG, use_container_width=True)
+            st.plotly_chart(fig, config=charts.CFG, width="stretch")
             st.caption("Shading: blue above / red below " + ("the current price." if price else "the base case.")
                        + " n/m where terminal growth is within 0.5pp of WACC.")
         with col2:
@@ -275,7 +275,7 @@ def _dcf_tab(r) -> None:
             vals = [res.sum_pv_ufcf, res.pv_terminal_value, res.enterprise_value, -assumptions.net_debt,
                     -assumptions.minority_interest, res.equity_value]
             st.plotly_chart(charts.waterfall(labels, vals, ["relative", "relative", "total", "relative", "relative", "total"],
-                                             title="Enterprise-to-equity bridge"), config=charts.CFG, use_container_width=True)
+                                             title="Enterprise-to-equity bridge"), config=charts.CFG, width="stretch")
         _implied_and_scenarios(assumptions, res, price, pfx)
         with st.expander("Assumption basis"):
             rows = [[k.replace("_", " ").capitalize(), v] for k, v in {**why, **{f"WACC: {k}": v for k, v in w_why.items()}}.items()]
@@ -346,7 +346,7 @@ def _comps_tab(r) -> None:
                 fig = charts.hbar([p[0] for p in pts], [p[1] * 100 for p in pts], title=label, suffix="%",
                                   text=[f"{p[1] * 100:.1f}%" for p in pts])
                 fig.update_traces(marker_color=[charts.T.SERIES[0] if p[2] else "#3D4A60" for p in pts][::-1])
-                st.plotly_chart(fig, config=charts.CFG, use_container_width=True)
+                st.plotly_chart(fig, config=charts.CFG, width="stretch")
 
 
 def _multiples_tab(r) -> None:

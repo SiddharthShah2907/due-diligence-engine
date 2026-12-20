@@ -5,7 +5,6 @@ from __future__ import annotations
 import streamlit as st
 
 from ...core import fmt
-from ...core.models import Fact
 from .. import charts, components as c
 from ...analysis.price_events import filing_events, period_returns
 from ..state import watchlist, BETA_BENCHMARK, company_strip, prices_with_benchmark, require_company
@@ -27,7 +26,7 @@ def _price_section(r) -> None:
     with left:
         events = filing_events(r.profile.filings, stock.index[0].strftime("%Y-%m-%d"))
         st.plotly_chart(charts.price_with_events(stock, bench, r.ticker, events), config=charts.CFG,
-                        use_container_width=True)
+                        width="stretch")
         st.caption("Adjusted closes (dividends reinvested) from Yahoo Finance. Markers sit on the first trading day on or "
                    "after each filing: ◆ 10-K, ● 10-Q, ▲ material 8-K (results, agreements, deals, officer changes). "
                    "Hover for details.")
@@ -53,7 +52,7 @@ def render() -> None:
     r = require_company("Company Research")
     if r is None:
         return
-    f, mt, snap = r.fundamentals, r.metrics, r.market
+    f, _mt, snap = r.fundamentals, r.metrics, r.market
     p = f.latest_period()
     c.page_header("Company Research", r.name,
                   f"CIK {r.ref.cik:010d} · SIC {r.profile.sic} {r.profile.sic_description} · "
@@ -64,7 +63,7 @@ def render() -> None:
         wl = watchlist()
         if r.ticker in wl.tickers():
             st.caption("On your watchlist")
-        elif st.button("Add to watchlist", use_container_width=True):
+        elif st.button("Add to watchlist", width="stretch"):
             wl.add(r.ticker, r.name, r.sector)
             wl.record(r)
             st.rerun()
@@ -116,7 +115,7 @@ def render() -> None:
         c.section("Historical performance", "USD bn · fiscal years")
         st.plotly_chart(charts.bars_by_period(f, [("revenue", "Revenue"), ("ebitda", "EBITDA"), ("net_income", "Net income"),
                                                   ("fcf", "Free cash flow")], n=10, height=330), config=charts.CFG,
-                        use_container_width=True)
+                        width="stretch")
     with right:
         c.section("Business description", "10-K Item 1 (verbatim)")
         fa = r.filing_analysis
@@ -139,7 +138,7 @@ def render() -> None:
                                   title=sl[0].axis_label, suffix="bn",
                                   text=[f"{x.value / total * 100:.0f}%" + (f" · {x.growth * 100:+.0f}%" if x.growth is not None else "")
                                         for x in sl[:8]])
-                st.plotly_chart(fig, config=charts.CFG, use_container_width=True)
+                st.plotly_chart(fig, config=charts.CFG, width="stretch")
                 if not mix.reconciles(axis):
                     st.caption("Members overlap or do not cover total revenue — do not sum.")
         c.html(f'<div class="at-small">Label: share of consolidated revenue · YoY change. Source: {c.e(mix.filing.form)} filed '

@@ -88,11 +88,11 @@ def _dashboard(r) -> None:
     with left:
         c.section("Revenue", "USD bn · fiscal years")
         st.plotly_chart(charts.bars_by_period(f, [("revenue", "Revenue")], n=10, height=280), config=charts.CFG,
-                        use_container_width=True)
+                        width="stretch")
     with right:
         c.section("Margins", "Gross · operating · free cash flow")
         st.plotly_chart(charts.metric_lines(mt, ["gross_margin", "operating_margin", "fcf_margin"], n=10, height=280,
-                                            end_labels=True), config=charts.CFG, use_container_width=True)
+                                            end_labels=True), config=charts.CFG, width="stretch")
     a, b, v = st.columns([1.1, 1.1, 1], gap="large")
     with a:
         c.section("Trend highlights", "Last five fiscal years")

@@ -56,10 +56,10 @@ def render() -> None:
         xlsx = build_workbook(r, dcf.assumptions if dcf is not None else None)
     a, b, x, _ = st.columns([1, 1, 1, 2])
     a.download_button("Download PDF", pdf, file_name=f"{r.ticker}_ATLAS_research_report.pdf", mime="application/pdf",
-                      type="primary", use_container_width=True)
+                      type="primary", width="stretch")
     b.download_button("Download Markdown", report.to_markdown(), file_name=f"{r.ticker}_ATLAS_research_report.md",
-                      mime="text/markdown", use_container_width=True)
-    x.download_button("Download Excel", xlsx, file_name=f"{r.ticker}_ATLAS_model.xlsx", use_container_width=True,
+                      mime="text/markdown", width="stretch")
+    x.download_button("Download Excel", xlsx, file_name=f"{r.ticker}_ATLAS_model.xlsx", width="stretch",
                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                       help="Statements with filing citations, ratios and a live DCF built from Excel formulas.")
 

@@ -11,7 +11,6 @@ import streamlit as st
 from ...analysis.mandates import CRITERIA, FAIL, MANDATES, NA, PASS, evaluate, rank
 from ...core import fmt
 from ...core.metrics import METRIC_BY_KEY, METRICS
-from ...data.sec import DataUnavailable
 from .. import charts, components as c
 from .. import theme as T
 from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
@@ -49,7 +48,7 @@ def _keep_or_restore(wl) -> None:
                        "cleared when the session ends. Download it to keep it, and upload it next time.")
         col1, col2 = st.columns(2)
         col1.download_button("Download watchlist (JSON)", wl.export_json(), file_name="atlas_watchlist.json",
-                             mime="application/json", use_container_width=True, disabled=not wl.items())
+                             mime="application/json", width="stretch", disabled=not wl.items())
         up = col2.file_uploader("Upload a watchlist file", type=["json"], label_visibility="collapsed",
                                 key="wl_upload")
         if up is not None and st.session_state.get("_wl_uploaded") != up.file_id:
@@ -68,7 +67,7 @@ def render() -> None:
     wl = watchlist()
     col1, col2, col3 = st.columns([2, 1, 1])
     add = col1.text_input("Add tickers (comma-separated)", placeholder="e.g. MSFT, KO, DECK", max_chars=200)
-    if col2.button("Add to watchlist", use_container_width=True) and add:
+    if col2.button("Add to watchlist", width="stretch") and add:
         wanted = [x.strip().upper() for x in add.split(",") if x.strip()][:20]
         loaded, errs = _load_many(wanted)
         for r in loaded.values():
@@ -79,7 +78,7 @@ def render() -> None:
     for msg in st.session_state.pop("watchlist_add_errors", []):
         st.warning(f"Not added — {msg}")
     if active_ticker() and active_ticker() not in wl.tickers():
-        if col3.button(f"Add {active_ticker()}", use_container_width=True):
+        if col3.button(f"Add {active_ticker()}", width="stretch"):
             r = get_research()
             if r:
                 wl.add(r.ticker, r.name, r.sector)
@@ -130,10 +129,10 @@ def render() -> None:
         with col1:
             st.plotly_chart(charts.hbar(sectors, [sum((x.fundamentals.value("revenue") or 0) for x in by[s]) / 1e9 for s in sectors],
                                         title="Aggregate revenue by sector (USD bn, latest FY)", suffix="bn"),
-                            config=charts.CFG, use_container_width=True)
+                            config=charts.CFG, width="stretch")
         with col2:
             st.plotly_chart(charts.hbar(sectors, [len(by[s]) for s in sectors], title="Companies by sector",
-                                        color=T.SILVER), config=charts.CFG, use_container_width=True)
+                                        color=T.SILVER), config=charts.CFG, width="stretch")
         for s in sectors:
             c.section(s, f"{len(by[s])} companies")
             c.html(c.simple_table(["Ticker", "Company", "Revenue", "Op margin", "ROIC"],
@@ -155,7 +154,7 @@ def render() -> None:
                 fig.add_scatter(x=[x for x, _ in pts], y=[v * scale for _, v in pts], name=t, mode="lines+markers",
                                 line=dict(color=T.SERIES[i % len(T.SERIES)], width=2))
         fig.update_layout(xaxis_title="Fiscal year", yaxis_ticksuffix="%" if m.fmt == "pct" else "")
-        st.plotly_chart(fig, config=charts.CFG, use_container_width=True)
+        st.plotly_chart(fig, config=charts.CFG, width="stretch")
         st.caption("Fiscal years differ between companies (e.g. May vs December year-ends); compare with care.")
     with tabs[3]:
         _mandate_tab(data)
@@ -185,7 +184,7 @@ def render() -> None:
         df = pd.DataFrame([{"Ticker": i.ticker, "Weight (%)": round((i.weight or 0) * 100, 2)} for i in items])
         if df["Weight (%)"].sum() == 0:
             df["Weight (%)"] = round(100 / len(df), 2)
-        edited = st.data_editor(df, hide_index=True, disabled=["Ticker"], use_container_width=False,
+        edited = st.data_editor(df, hide_index=True, disabled=["Ticker"], width="content",
                                 column_config={"Weight (%)": st.column_config.NumberColumn(min_value=0.0, max_value=100.0, step=0.5)})
         total = float(edited["Weight (%)"].sum())
         st.caption(f"Total: {total:.1f}% (normalised to 100% when backtested)")

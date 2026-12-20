@@ -100,15 +100,15 @@ def render() -> None:
             keys = ["gross_margin", "ebitda_margin", "operating_margin", "net_margin"]
             if r.is_financial:
                 keys = ["net_margin"]
-            st.plotly_chart(charts.metric_lines(mt, keys, n=n, title="Margins"), config=charts.CFG, use_container_width=True)
+            st.plotly_chart(charts.metric_lines(mt, keys, n=n, title="Margins"), config=charts.CFG, width="stretch")
             st.plotly_chart(charts.metric_lines(mt, ["fcf_conversion", "cash_conversion"], n=n, title="Cash conversion"),
-                            config=charts.CFG, use_container_width=True)
+                            config=charts.CFG, width="stretch")
         with col2:
             st.plotly_chart(charts.metric_lines(mt, ["roe", "roic", "roa"], n=n, title="Returns"), config=charts.CFG,
-                            use_container_width=True)
+                            width="stretch")
             if not r.is_financial:
                 st.plotly_chart(charts.metric_lines(mt, ["net_debt_to_ebitda", "debt_to_equity", "current_ratio"], n=n,
                                                     title="Leverage & liquidity (x)", pct=False),
-                                config=charts.CFG, use_container_width=True)
+                                config=charts.CFG, width="stretch")
         st.plotly_chart(charts.bars_by_period(f, [("ocf", "Cash from operations"), ("capex", "Capex"), ("fcf", "Free cash flow")],
-                                              n=n, title="Cash generation (USD bn)"), config=charts.CFG, use_container_width=True)
+                                              n=n, title="Cash generation (USD bn)"), config=charts.CFG, width="stretch")

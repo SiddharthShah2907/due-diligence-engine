@@ -443,6 +443,7 @@ def _wb_for(simple_company):
     from tests.test_review_fixes import _research
     r = _research(simple_company)
     a = _replace(default_assumptions(r.fundamentals, wacc=0.09), diluted_shares=50e6, net_debt=250e6)
+    a = _replace(a, net_debt=run_dcf(a).enterprise_value * 0.25)   # positive equity, so per-share is a number
     return r, a, load_workbook(_io.BytesIO(build_workbook(r, a)))
 
 
@@ -479,6 +480,19 @@ def test_dcf_formulas_reference_the_input_cells(simple_company):
     ws.cell(row=names["WACC"], column=2).value = a.wacc + 0.01
     eq = ws.cell(row=names["Value per share ($)"], column=2).coordinate
     assert _evaluate(ws, eq, {}) < run_dcf(a).per_share
+
+
+def test_workbook_negative_equity_is_not_meaningful_and_flagged(simple_company):
+    from tests.test_review_fixes import _research
+    r = _research(simple_company)
+    a = _replace(default_assumptions(r.fundamentals, wacc=0.09), diluted_shares=50e6, net_debt=1e12)
+    ws = load_workbook(_io.BytesIO(build_workbook(r, a)))["DCF"]
+    names = {ws.cell(row=i, column=1).value: i for i in range(1, ws.max_row + 1)}
+    ps = ws.cell(row=names["Value per share ($)"], column=2).coordinate
+    assert _evaluate(ws, ps, {}) == "n/m (negative equity value)"
+    texts = [str(ws.cell(row=i, column=1).value) for i in range(1, ws.max_row + 1)]
+    assert any(t.startswith("Reasonableness checks") for t in texts)
+    assert any(t.startswith("Negative equity value:") for t in texts)
 
 
 # --- Upgrade 8: parallel, rate-limited loading ------------------------------------------------
@@ -603,7 +617,7 @@ def test_item_trend_negative_base_uses_absolute_change():
 
 
 # --- Overview and Valuation agree on the default DCF ---------------------------------------
-from atlas.analysis.dcf import WACCInputs, as_entered, default_assumptions, fade  # noqa: E402
+from atlas.analysis.dcf import WACCInputs, as_entered, fade  # noqa: E402
 
 
 def test_as_entered_matches_valuation_widget_rounding(simple_company):
