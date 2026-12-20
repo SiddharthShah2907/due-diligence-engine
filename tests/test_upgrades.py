@@ -1198,3 +1198,72 @@ def test_disk_cache_prunes_oldest_files_beyond_its_budget(tmp_path):
     assert removed > 0 and total <= 8_000                       # pruned to 80% of the budget
     assert c.get("docs", "k29", None, ext="txt") is not None    # newest kept
     assert c.get("docs", "k0", None, ext="txt") is None         # oldest gone
+
+
+# --- Ticker resolution never substitutes a different company --------------------------------
+from atlas.data.sec import CompanyRef, SECClient  # noqa: E402
+
+_TABLE = [CompanyRef(6, "APLE", "Apple Hospitality REIT, Inc."), CompanyRef(1, "ETN", "Eaton Corp plc"), CompanyRef(2, "SQM", "CHEMICAL & MINING CO OF CHILE INC"),
+          CompanyRef(3, "AAPL", "Apple Inc."), CompanyRef(4, "BRK-B", "BERKSHIRE HATHAWAY INC"),
+          CompanyRef(5, "KO", "COCA COLA CO")]
+
+
+@pytest.fixture
+def table_client(monkeypatch):
+    c = SECClient(offline=True)
+    monkeypatch.setattr(c, "ticker_table", lambda: _TABLE)
+    return c
+
+
+@pytest.mark.parametrize("query,ticker", [("AAPL", "AAPL"), ("aapl", "AAPL"), ("brk.b", "BRK-B"), ("BRK/B", "BRK-B"),
+                                          ("Apple", "AAPL"), ("coca cola", "KO"), ("Coca-Cola", "KO")])
+def test_resolve_exact_ticker_or_whole_word_name(table_client, query, ticker):
+    assert table_client.resolve(query).ticker == ticker
+
+
+@pytest.mark.parametrize("query", ["EA", "SQ", "APP", "COCA COLA ENTERPRISES", "Eat"])
+def test_resolve_refuses_rather_than_substituting(table_client, query):
+    with pytest.raises(DataUnavailable, match="No currently listed"):
+        table_client.resolve(query)
+
+
+def test_bank_revenue_uses_net_revenue_not_fee_revenue():
+    from conftest import companyfacts, fact
+    from atlas.core.fundamentals import build_fundamentals
+    cf = companyfacts({
+        "RevenueFromContractWithCustomerExcludingAssessedTax": [fact(503e6, "2024-12-31", "2024-01-01")],
+        "RevenuesNetOfInterestExpense": [fact(2675e6, "2024-12-31", "2024-01-01")],
+    })
+    f = build_fundamentals(cf)
+    rev = f.items["revenue"]["2024-12-31"]
+    assert rev.value == 2675e6 and rev.concept.endswith("RevenuesNetOfInterestExpense")
+
+
+# --- Scenarios and defaults stay inside the model's accepted ranges --------------------------
+from atlas.analysis.dcf import MARGIN_MAX, MARGIN_MIN, scenarios  # noqa: E402
+
+
+def test_scenarios_hold_shifts_at_the_model_limits(simple_company):
+    from tests.test_review_fixes import _research
+    r = _research(simple_company)
+    base = _replace(default_assumptions(r.fundamentals, wacc=0.09), diluted_shares=50e6, net_debt=0.0)
+    for edge in (MARGIN_MIN, MARGIN_MAX):
+        a = _replace(base, ebitda_margin=[edge] * base.years)
+        sc = scenarios(a)
+        assert all(s.result is not None for s in sc), [s.error for s in sc]
+        shifted = sc[0] if edge == MARGIN_MIN else sc[2]
+        assert "held at the model's limit" in shifted.description
+        assert all(MARGIN_MIN <= m <= MARGIN_MAX for m in shifted.result.assumptions.ebitda_margin)
+
+
+def test_default_margin_outside_range_is_limited_and_explained():
+    from conftest import annual, companyfacts
+    rev = {y: 1000.0 for y in range(2021, 2025)}
+    cf = companyfacts({"Revenues": [annual(y, v) for y, v in rev.items()],
+                       "OperatingIncomeLoss": [annual(y, -1900.0) for y in rev],
+                       "DepreciationDepletionAndAmortization": [annual(y, 100.0) for y in rev]})
+    from atlas.core.fundamentals import build_fundamentals
+    a = default_assumptions(build_fundamentals(cf), wacc=0.1)
+    assert a.ebitda_margin[0] == MARGIN_MIN
+    assert "outside the model's accepted range" in a.rationale["ebitda_margin"]
+    run_dcf(_replace(a, diluted_shares=10.0))   # does not raise

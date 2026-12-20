@@ -272,7 +272,8 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
         val.paragraphs.append(
             f"Discounted cash flow (base period {a.base_year_label}): enterprise value {fmt.money(dcf_result.enterprise_value)}, "
             f"equity value {fmt.money(dcf_result.equity_value)}"
-            + (f", {fmt.per_share(dcf_result.per_share)} per share" if dcf_result.per_share else "")
+            + ((f", {fmt.per_share(dcf_result.per_share)} per share" if dcf_result.equity_value > 0
+                else ", a negative equity value, so no meaningful per-share value") if dcf_result.per_share else "")
             + f". Terminal value is {dcf_result.tv_share_of_ev * 100:.0f}% of EV"
             + (f" (implied exit multiple {dcf_result.implied_exit_multiple:.1f}x EBITDA)." if dcf_result.implied_exit_multiple else "."))
         for w in a.warnings:
@@ -281,7 +282,7 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
             val.paragraphs.append(f"Reasonableness check: {k.title}. {k.text}")
         if dcf_result.per_share is not None:
             sc = scenarios(a)
-            if all(x.result is not None and x.result.per_share is not None for x in sc):
+            if all(x.result is not None and x.result.per_share is not None and x.result.equity_value > 0 for x in sc):
                 val.paragraphs.append(
                     "Scenarios (growth ±3pp, EBITDA margin ±2pp, WACC ∓0.5pp in every year): bear "
                     + ", base ".join(fmt.per_share(x.result.per_share) for x in sc[:2])

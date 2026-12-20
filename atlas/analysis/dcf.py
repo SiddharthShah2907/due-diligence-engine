@@ -98,7 +98,7 @@ class DCFAssumptions:
             if g <= -0.9 or g > 2.0:
                 raise DCFError("Revenue growth assumptions must be between −90% and +200%.")
         for m in self.ebitda_margin:
-            if m < -1.0 or m > 0.9:
+            if m < MARGIN_MIN or m > MARGIN_MAX:
                 raise DCFError("EBITDA margin assumptions must be between −100% and 90%.")
 
 
@@ -263,16 +263,38 @@ class Scenario:
 SCENARIO_SHIFTS = {"growth": 0.03, "margin": 0.02, "wacc": 0.005}
 
 
+MARGIN_MIN, MARGIN_MAX = -1.0, 0.9        # the model's accepted EBITDA-margin range
+GROWTH_MIN, GROWTH_MAX = -0.89, 2.0       # revenue growth must stay above −90%
+WACC_MAX = 0.30
+
+
 def scenarios(a: DCFAssumptions, growth_pp: float = SCENARIO_SHIFTS["growth"],
               margin_pp: float = SCENARIO_SHIFTS["margin"], wacc_pp: float = SCENARIO_SHIFTS["wacc"]) -> list[Scenario]:
     """Bear / Base / Bull: growth ∓3pp every year, EBITDA margin ∓2pp every year, WACC ±0.5pp."""
     out: list[Scenario] = []
+    def clip(x: float, lo: float, hi: float) -> float:
+        return min(max(x, lo), hi)
+
     for name, k in (("Bear", -1), ("Base", 0), ("Bull", 1)):
-        b = replace(a, revenue_growth=[g + k * growth_pp for g in a.revenue_growth],
-                    ebitda_margin=[m + k * margin_pp for m in a.ebitda_margin], wacc=a.wacc - k * wacc_pp)
+        growth = [g + k * growth_pp for g in a.revenue_growth]
+        margin = [m + k * margin_pp for m in a.ebitda_margin]
+        wacc = a.wacc - k * wacc_pp
+        capped = []
+        if k:
+            # A shift that would leave the model's accepted range stops at its edge, and the case says so,
+            # rather than failing (a loss-maker near −100% margin, a bank near the 90% cap).
+            if any(clip(m, MARGIN_MIN, MARGIN_MAX) != m for m in margin):
+                margin, capped = [clip(m, MARGIN_MIN, MARGIN_MAX) for m in margin], capped + ["margin"]
+            if any(clip(g, GROWTH_MIN, GROWTH_MAX) != g for g in growth):
+                growth, capped = [clip(g, GROWTH_MIN, GROWTH_MAX) for g in growth], capped + ["growth"]
+            if not (0 < wacc <= WACC_MAX):
+                wacc, capped = clip(wacc, 0.001, WACC_MAX), capped + ["WACC"]
+        b = replace(a, revenue_growth=growth, ebitda_margin=margin, wacc=wacc)
         desc = ("As entered" if k == 0 else
                 (f"Growth {k * growth_pp * 100:+.0f}pp · margin {k * margin_pp * 100:+.0f}pp · "
                  f"WACC {-k * wacc_pp * 100:+.1f}pp").replace("-", "−"))
+        if capped:
+            desc += f" ({', '.join(capped)} held at the model's limit)"
         try:
             out.append(Scenario(name, desc, run_dcf(b)))
         except DCFError as exc:
@@ -437,6 +459,12 @@ def default_assumptions(f: Fundamentals, wacc: float, years: int = 5, terminal_g
         raise DCFError("EBITDA history unavailable (operating income or D&A not tagged); "
                        "an EBITDA-margin-driven DCF cannot be anchored to reported data.")
     why["ebitda_margin"] = "Derived: 3-year average EBITDA margin held constant."
+    if not (MARGIN_MIN <= margin <= MARGIN_MAX):
+        held = min(max(margin, MARGIN_MIN), MARGIN_MAX)
+        why["ebitda_margin"] = (f"Derived, then limited: the 3-year average EBITDA margin is {margin * 100:.0f}%, outside "
+                                f"the model's accepted range of {MARGIN_MIN * 100:.0f}% to {MARGIN_MAX * 100:.0f}%, so "
+                                f"{held * 100:.0f}% is used. Enter your own path; this default is not meaningful.")
+        margin = held
     da = _avg_ratio(f, "d_and_a", "revenue", absolute=True) or 0.0
     why["da_pct_revenue"] = "Derived: 3-year average D&A / revenue."
     capex = _avg_ratio(f, "capex", "revenue", absolute=True)

@@ -267,13 +267,24 @@ class SECClient:
             raise DataUnavailable("Query too long.")
         table = self.ticker_table()
         qu = q.upper()
-        for ref in table:
-            if ref.ticker == qu:
-                return ref
-        hits = self.search(q, limit=1)
-        if hits:
-            return hits[0]
-        raise DataUnavailable(f"No SEC-registered listed company matches '{q}'.")
+        for want in dict.fromkeys((qu, qu.replace(".", "-"), qu.replace("/", "-"))):
+            for ref in table:
+                if ref.ticker == want:
+                    return ref
+        # A company name is accepted only when a listed company's name starts with it as whole words
+        # ("Apple", "coca cola"). Anything else, above all a ticker that is no longer listed (EA, SQ), is
+        # refused rather than resolved to whichever company's ticker or name happens to start with the
+        # same letters.
+        words = re.sub(r"[^A-Z0-9& ]+", " ", qu).split()
+        if words and len(qu) >= 3:
+            named = [(len(nw), i, ref) for i, ref in enumerate(table)
+                     if (nw := re.sub(r"[^A-Z0-9& ]+", " ", ref.name.upper()).split())[:len(words)] == words]
+            if named:
+                return min(named, key=lambda x: x[:2])[2]   # the closest name ("Apple Inc." over "Apple Hospitality")
+        hint = ", ".join(f"{r.ticker} ({r.name})" for r in self.search(q, limit=3))
+        raise DataUnavailable(f"No currently listed SEC registrant has the ticker or name '{q}'. The ticker may "
+                              "have changed or the company may have been delisted or acquired."
+                              + (f" Similar: {hint}." if hint else ""))
 
     def search(self, query: str, limit: int = 15) -> list[CompanyRef]:
         q = (query or "").strip().upper()

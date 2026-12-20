@@ -97,13 +97,17 @@ def _implied_and_scenarios(a: DCFAssumptions, res, price, pfx: str) -> None:
         for col, s_, d in zip(cols, sc, (25, 50, 25)):
             weights.append(col.number_input(f"{s_.name} weight (%)", 0, 100, d, step=5, key=f"{pfx}w_{s_.name}"))
         rows, classes = [], []
+        negative = False
         for s_ in sc:
             v = s_.result.per_share if s_.result else None
-            up = (v / price - 1) if (v is not None and price) else None
-            rows.append([s_.name, s_.description, fmt.per_share(v) if s_.result else s_.error[:60],
-                         fmt.pct(up, signed=True) if up is not None else "—"])
-            classes.append(["", "wrap", "", "pos" if up and up > 0 else ("neg" if up and up < 0 else "")])
-        wv = probability_weighted(sc, [float(w) for w in weights])
+            if s_.result is not None and s_.result.equity_value <= 0:
+                negative, shown, up = True, "n/m (negative equity)", None
+            else:
+                shown = fmt.per_share(v) if s_.result else s_.error[:80]
+                up = (v / price - 1) if (v is not None and price) else None
+            rows.append([s_.name, s_.description, shown, fmt.pct(up, signed=True) if up is not None else "—"])
+            classes.append(["", "wrap", "wrap", "pos" if up and up > 0 else ("neg" if up and up < 0 else "")])
+        wv = None if negative else probability_weighted(sc, [float(w) for w in weights])
         if wv is not None:
             up = (wv / price - 1) if price else None
             rows.append(["Weighted", " / ".join(f"{w}%" for w in weights), fmt.per_share(wv),
@@ -111,7 +115,7 @@ def _implied_and_scenarios(a: DCFAssumptions, res, price, pfx: str) -> None:
             classes.append(["", "na", "", "pos" if up and up > 0 else ("neg" if up and up < 0 else "")])
         c.html(c.simple_table(["Case", "Changes vs base", "Value", "vs price"], rows, classes))
         vals = {s_.name: s_.result.per_share for s_ in sc if s_.result and s_.result.per_share is not None}
-        if len(vals) == 3:
+        if len(vals) == 3 and not negative:
             st.plotly_chart(charts.scenario_range(vals, price, wv), config=charts.CFG, width="stretch")
         st.caption(f"Shifts apply to every projected year: growth ±{SCENARIO_SHIFTS['growth'] * 100:.0f}pp, EBITDA "
                    f"margin ±{SCENARIO_SHIFTS['margin'] * 100:.0f}pp, WACC ∓{SCENARIO_SHIFTS['wacc'] * 100:.1f}pp. "

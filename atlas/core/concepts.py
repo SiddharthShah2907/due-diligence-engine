@@ -31,12 +31,14 @@ ITEMS: tuple[LineItem, ...] = (
     # ------------------------------------------------------------------ income
     LineItem("revenue", "Revenue", "income", "duration", (
         "Revenues",
+        # Banks, brokers and card issuers: the headline total. Ranked above the ASC 606 tag, which for
+        # them covers fee revenue only (SoFi, American Express).
+        "RevenuesNetOfInterestExpense",
         "RevenueFromContractWithCustomerExcludingAssessedTax",
         "RevenueFromContractWithCustomerIncludingAssessedTax",
         "SalesRevenueNet",
         "SalesRevenueGoodsNet",
         "SalesRevenueServicesNet",
-        "RevenuesNetOfInterestExpense",
         "TotalRevenuesAndOtherIncome",
     )),
     LineItem("cost_of_revenue", "Cost of revenue", "income", "duration", (
