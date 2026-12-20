@@ -29,9 +29,14 @@ def _pct_input(col, label: str, key: str, default: float, lo: float, hi: float, 
     return v / 100.0
 
 
+LOW_R2 = 0.10  # below this, the regression explains too little to lean on
+
+
 def _beta_panel(est, pairs, msg: str, snap) -> None:
     vendor_beta = snap.beta
-    label = (f"Beta estimate · {est.adjusted:.2f} (R² {est.r2:.2f})" if est is not None else "Beta estimate · unavailable")
+    weak = est is not None and est.r2 < LOW_R2
+    label = (f"Beta estimate · {est.adjusted:.2f} (R² {est.r2:.2f}{' · weak fit' if weak else ''})"
+             if est is not None else "Beta estimate · unavailable")
     vendor_ok = vendor_beta is not None and 0.2 <= vendor_beta <= 3.0
     if vendor_beta is not None:
         when = f", retrieved {snap.beta_as_of}" if snap.beta_as_of else ""
@@ -43,6 +48,10 @@ def _beta_panel(est, pairs, msg: str, snap) -> None:
             fallback = f"Yahoo's beta of {vendor_beta:.2f}" if vendor_ok else "an assumed beta of 1.0"
             st.caption(f"{msg} The default WACC uses {fallback}; edit it above if you have a better figure.")
             return
+        if weak:
+            c.callout(f"R² is {est.r2:.2f}: the market explains under {LOW_R2:.0%} of this stock's monthly moves, so this "
+                      "beta (and the WACC built on it) is a rough figure. Compare it with Yahoo's beta or an industry "
+                      "beta before relying on the DCF.", "warn")
         st.caption("The default WACC uses the Blume-adjusted estimate below, calculated by ATLAS from price "
                    f"history so it doesn't depend on Yahoo's beta being available. {vendor_txt}")
         rows = [("Raw beta (OLS slope)", f"{est.raw:.2f}"), ("Blume-adjusted", f"{est.adjusted:.2f}"),

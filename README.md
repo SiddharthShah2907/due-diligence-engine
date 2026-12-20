@@ -50,10 +50,13 @@ python -m pytest -q
 |---|---|---|
 | `EDGAR_IDENTITY` | Yes (SEC policy) | Name + email sent as the SEC User-Agent. A placeholder is used if unset, with a warning. |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | No | Enables AI-assisted synthesis in Due Diligence. Anthropic is preferred if both are set. |
-| `ATLAS_ANTHROPIC_MODEL` / `ATLAS_OPENAI_MODEL` | No | Override the model used. |
+| `ATLAS_ANTHROPIC_MODEL` / `ATLAS_OPENAI_MODEL` | No | Override the model used (Anthropic default `claude-opus-5-5`, called through the official SDK at low effort, with Anthropic's server-side fallback if a request is declined). |
 | `ATLAS_MARKET_DATA` | No | `0` disables Yahoo Finance; prices can then be entered by hand. |
 | `ATLAS_CACHE_DIR`, `ATLAS_USER_DIR` | No | Cache and watchlist locations (default `data/cache`, `data/user`; both git-ignored). |
 | `ATLAS_SEC_MAX_RPS` | No | SEC request rate cap (default 8/s; SEC's limit is 10/s). |
+| `ATLAS_PUBLIC` | No | `1` for a shared deployment: watchlists live in each browser session (with download/restore) instead of a shared file, and AI synthesis is off unless `ATLAS_PUBLIC_LLM=1`. Detected automatically on Streamlit Community Cloud. |
+| `ATLAS_PUBLIC_LLM`, `ATLAS_LLM_REPORTS_PER_SESSION` | No | Allow AI synthesis on a public deployment, capped per browser session (default 3). |
+| `ATLAS_CACHE_MAX_MB` | No | Disk budget for the SEC/market cache (default 2000 MB); oldest files are pruned first. |
 
 Keys are read only from the environment, never logged and never sent to the browser.
 
@@ -85,9 +88,9 @@ Nothing about NIKE is illustrative or invented. Things worth seeing in the demo:
 | **Company Research** | Profile (SIC sector, exchange, fiscal year, auditor), key reported figures with citations, revenue composition, five-year price chart against SPY with 10-K / 10-Q / material 8-K markers and 1M–5Y returns, recent filings, data notes. |
 | **Financial Analysis** | Income statement, balance sheet and cash flow (up to 15 fiscal years) plus a shaded **TTM** column built from 10-Qs (latest FY + current YTD − prior YTD; an equivalent 10-Q concept is used only when its annual value matches the 10-K's, and every blank cell says why on hover); 24 ratios in 7 groups with formulas; trend classification (least-squares slope against a noise band) and written interpretations; charts. |
 | **Due Diligence** | 12-section report (business model → overall considerations). Each statement is typed as Fact, Calculation, Interpretation, Assumption or AI synthesis, with sources and explicit gaps. |
-| **Valuation** | DCF: editable 5–10 year projection, CAPM WACC builder or direct input, mid-year convention, WACC × g sensitivity, EV-to-equity bridge, assumption rationale. Comps: peers by SIC and revenue proximity (editable), EV/Revenue, EV/EBITDA, P/E, implied values, premium/discount explanation. Trading multiples on fiscal-year and TTM figures. The DCF can start from the latest fiscal year or the last twelve months (TTM revenue and the latest 10-Q balance sheet; rates stay historical averages). Beta comes from ATLAS's own regression on five years of monthly returns versus SPY (Blume-adjusted, R² and standard error shown), so the default WACC doesn't depend on Yahoo's beta endpoint; Yahoo's beta is shown alongside as a cross-check with the date it was retrieved. A reverse DCF solves for the growth the current price implies, and Bear / Base / Bull scenarios with your own weights give a value range. **Download Excel model**: statements, ratios and the DCF as live formulas. |
+| **Valuation** | DCF: editable 5–10 year projection, CAPM WACC builder or direct input, mid-year convention, WACC × g sensitivity, EV-to-equity bridge, assumption rationale. Comps: peers by SIC and revenue proximity (editable), EV/Revenue, EV/EBITDA, P/E, implied values, premium/discount explanation. Trading multiples on fiscal-year and TTM figures. The DCF can start from the latest fiscal year or the last twelve months (TTM revenue and the latest 10-Q balance sheet; rates stay historical averages). Beta comes from ATLAS's own regression on five years of monthly returns versus SPY (Blume-adjusted, R² and standard error shown), so the default WACC doesn't depend on Yahoo's beta endpoint; Yahoo's beta is shown alongside as a cross-check with the date it was retrieved. A reverse DCF solves for the growth the current price implies, and Bear / Base / Bull scenarios with your own weights give a value range. **Reasonableness checks** flag outputs that need a second look (value more than 50% from the price, implied exit multiple outside ×1.5 of today's EV/EBITDA, WACC within 3pp of terminal growth, negative equity value, financial companies) without changing the numbers; a beta regression with R² under 0.10 is marked as a weak fit. **Download Excel model**: statements, ratios and the DCF as live formulas. |
 | **Risk Intelligence** | Rule-based register: leverage, coverage, losses, margin decline, cash conversion, liquidity, working-capital anomalies, dilution, goodwill, customer concentration, going concern / material weakness, governance events from 8-Ks, and topics disclosed in the 10-K. Each risk has severity, evidence, implications and follow-up questions. Thresholds are documented on the Methodology tab. No composite score. **Financial strength scores**: Piotroski F-score (each of the 9 tests shown with its inputs; untestable ones are counted as not assessable) and Altman Z / Z″ (components, zones, and not applicable to financial firms). For companies with a captive finance arm, a second Altman score removes the arm's finance receivables and leased equipment (read from the 10-K's XBRL, including GM-style segment columns) and an equal amount of liabilities. |
-| **Portfolio** | Watchlist with tracked metrics, sector grouping, multi-company comparison, **mandate screen** (Growth / Quality / Value / PE / Defensive thresholds; pass / fail / n/a, no weighted score), change detection (new filings, restatements, metric moves) and hypothetical weights for backtesting. |
+| **Portfolio** | Watchlist with tracked metrics, sector grouping, multi-company comparison, **mandate screen** (Growth / Quality / Value / PE / Defensive thresholds; pass / fail / n/a, no weighted score), change detection (new filings, restatements, metric moves) and hypothetical weights for backtesting. The watchlist can be downloaded as JSON and restored (validated on upload). |
 | **Backtesting** | Portfolio backtest (drift between rebalances, turnover-based costs, benchmark, CAGR, vol, Sharpe, Sortino, max drawdown, beta, alpha, tracking error, information ratio); point-in-time fundamental screen; signal study (permutation tests); methodology and limitations. |
 | **Research Reports** | Executive summary, business overview, industry and comps, financial analysis, key ratios, valuation, thesis, bull and bear cases, key risks, outstanding questions and sources. Exports to PDF, Markdown and an Excel model with live DCF formulas. |
 | **Glossary** | 51 searchable definitions (metrics, valuation, scores, data terms) with formulas. Every page also has a "How to read this page" guide. |
@@ -107,6 +110,12 @@ parallel (six workers).
 * **Total debt** is built from balance-sheet debt lines, excluding operating leases. Partial figures
   (short-term borrowings only) are refused rather than shown as total debt. "Nil debt" is inferred only
   when a classified balance sheet is filed with no debt line at all, and is labelled as inferred.
+* **Multi-class share counts.** When a company reports per-share data only by share class (Visa, Berkshire
+  Hathaway), ATLAS reads the class figures from the 10-K's XBRL and uses the class whose shares × price matches
+  the market capitalisation within 15%. If none matches, per-share figures stay blank and a data note says why.
+* **10-K sections.** Business, Risk Factors and MD&A are found by Item headings, with a fallback to plain
+  section titles when the Item-based split finds too little text (McDonald's, Intel), and bold inline risk
+  headings are split onto their own lines (Ford).
 * **EBITDA** is never set equal to EBIT when D&A is missing. **FCF** is never computed with capex assumed
   to be zero.
 * **Multiples** are shown only for positive denominators. Comps statistics exclude multiples ≥ 100x.
@@ -195,9 +204,11 @@ market-dependent feature degrades to "unavailable" plus manual price entry, and 
   in EBIT and sales. It applies when finance receivables are at least 10% of assets. Deere's finance arm is
   detected, but Deere tags neither a consolidated nor an industrial current/non-current split. Working capital is
   one of Altman's five inputs, so no Deere score is shown rather than one built on an invented split.
-* **Market data is unofficial** (Yahoo Finance) and unavailable in some networks. In the environment ATLAS
-  was built and tested in, Yahoo was not reachable, so the live-quote path was tested only through its
-  failure and manual-price handling. The backtest was tested with uploaded CSV prices.
+* **Market data is unofficial** (Yahoo Finance) and unavailable in some networks. Quotes and price history
+  are tested live; when Yahoo is unreachable, prices can be entered by hand and backtests accept uploaded CSVs.
+* **DCF defaults are mechanical.** Growth, margins and reinvestment come from historical averages. For
+  utilities, telecoms, insurers, high-growth and loss-making companies the default output is often far from
+  the price; the reasonableness checks flag these cases, and the inputs are meant to be edited.
 * **Peers** come from SIC codes and revenue proximity. SIC is coarse, so review and edit the peer set.
 * **Backtests**: survivorship bias (today's ticker list), no dividends beyond what adjusted prices include,
   no taxes, a simple linear cost model, and fundamental data filed with lags that vary by company. See
@@ -214,7 +225,8 @@ market-dependent feature degrades to "unavailable" plus manual price entry, and 
 4. **Segment-level analysis**: margin by segment and geographic mix over time from XBRL dimensions.
 5. **Scheduled monitoring**: a background job that refreshes the watchlist and emails a filing/metric
    digest.
-6. **Multi-user deployment**: authentication, per-user watchlists in a database, and shared research notes.
+6. **Multi-user deployment**: authentication, per-user watchlists in a database, and shared research notes
+   (public mode already isolates each visitor's watchlist in their browser session).
 7. **Comps in the Excel export** (the DCF export with live formulas is done).
 
 ---

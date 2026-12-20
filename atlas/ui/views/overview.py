@@ -64,8 +64,7 @@ def _valuation_snapshot(r) -> None:
             rows.append(["DCF value per share", fmt.per_share(res.per_share)])
             rows.append(["Implied upside", fmt.pct(up, signed=True) if up is not None else "—"])
         if checks:
-            rows.append(["Reasonableness", f"{len(checks)} flag{'s' if len(checks) > 1 else ''}: "
-                         + ", ".join(k.title.lower() for k in checks[:2]) + (" …" if len(checks) > 2 else "")])
+            rows.append(["Reasonableness", f"{len(checks)} flag{'s' if len(checks) > 1 else ''} · see Valuation"])
     except DCFError as exc:
         rows.append(["DCF", f"n/a ({str(exc)[:40]})"])
     rows += [["EV / EBITDA", fmt.mult(snap.multiple("ev_ebitda"))], ["P / E", fmt.mult(snap.multiple("pe"))],
