@@ -162,6 +162,8 @@ a:hover {{ text-decoration: underline; }}
 .at-callout.warn {{ border-left-color: {WARN}; }}
 .at-callout.neg {{ border-left-color: {NEG}; }}
 .at-callout b {{ color: {TEXT}; font-weight: 600; }}
+.at-checks {{ margin: .35rem 0 0 0; padding-left: 1.1rem; }}
+.at-checks li {{ margin: .25rem 0; line-height: 1.45; }}
 
 table.at-table {{ width: 100%; border-collapse: collapse; font-size: .82rem; margin-bottom: .6rem; }}
 table.at-table th {{ text-align: right; color: {FAINT}; font-weight: 600; font-size: .68rem; letter-spacing: .08em;

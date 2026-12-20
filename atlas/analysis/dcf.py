@@ -499,3 +499,63 @@ def default_assumptions(f: Fundamentals, wacc: float, years: int = 5, terminal_g
         base_year_label=f"{p.label} (ended {p.end})",
         rationale=why, warnings=warnings,
     )
+
+
+# --- Reasonableness checks ---------------------------------------------------------------------------
+# Screens on the *output*, shown next to it. They never change a number; they say when the default
+# (history-anchored) case is unlikely to describe how the market values the company, and why.
+FAR_FROM_PRICE = 0.50        # |value / price − 1| above this is flagged
+EXIT_MULTIPLE_RATIO = 1.5    # implied exit EV/EBITDA vs today's: flagged outside ×1.5 either way
+THIN_SPREAD = 0.03           # WACC − terminal growth below 3pp: terminal value very rate-sensitive
+
+
+@dataclass
+class Check:
+    key: str
+    title: str
+    text: str
+
+
+def reasonableness(res: DCFResult, price: Optional[float] = None, market_ev_ebitda: Optional[float] = None,
+                   is_financial: bool = False) -> list[Check]:
+    """Documented screens on a DCF result (thresholds above). An empty list means none fired."""
+    a = res.assumptions
+    out: list[Check] = []
+    if is_financial:
+        out.append(Check("financial", "Financial company",
+                         "For banks and insurers, debt and float are operating inputs rather than financing, so an "
+                         "EBITDA-based enterprise DCF does not describe the business. Dividend-discount or excess-return "
+                         "(ROE vs cost of equity) models are the usual approach; treat this output as illustrative."))
+    if res.equity_value <= 0:
+        out.append(Check("negative", "Negative equity value",
+                         f"Projected cash flows are worth {res.enterprise_value / 1e9:,.1f}bn against net debt and "
+                         f"minority interests of {(a.net_debt + a.minority_interest) / 1e9:,.1f}bn. History-based "
+                         "defaults miss businesses that fund growth capex externally (e.g. regulated utilities) or "
+                         "are still loss-making; the per-share value is not meaningful."))
+    spread = a.wacc - a.terminal_growth
+    if spread < THIN_SPREAD and res.per_share:
+        try:
+            hi = run_dcf(replace(a, wacc=a.wacc + 0.005)).per_share
+        except DCFError:
+            hi = None
+        move = f" Raising WACC by 0.5pp changes the value per share by {(hi / res.per_share - 1) * 100:+.0f}%." \
+            if hi is not None and res.per_share > 0 else ""
+        out.append(Check("spread", "Thin WACC − growth spread",
+                         f"WACC ({a.wacc * 100:.2f}%) is only {spread * 100:.1f}pp above terminal growth "
+                         f"({a.terminal_growth * 100:.2f}%), so the terminal value is very sensitive to both.{move}"))
+    m = res.implied_exit_multiple
+    if m is not None and market_ev_ebitda is not None and m > 0 and market_ev_ebitda > 0:
+        ratio = m / market_ev_ebitda
+        if ratio > EXIT_MULTIPLE_RATIO or ratio < 1 / EXIT_MULTIPLE_RATIO:
+            out.append(Check("exit_multiple", "Exit multiple far from today's",
+                             f"The terminal value implies {m:.1f}x EBITDA in year {a.years}, against "
+                             f"{market_ev_ebitda:.1f}x EV/EBITDA today. Unless the business is expected to re-rate, "
+                             "revisit WACC, terminal growth or the margin path."))
+    if price and res.per_share is not None and res.equity_value > 0:
+        gap = res.per_share / price - 1
+        if abs(gap) > FAR_FROM_PRICE:
+            out.append(Check("far", "Far from the market price",
+                             f"The value is {gap * 100:+.0f}% from the price. A gap this size usually means one "
+                             "assumption differs from the market's (most often the discount rate or growth), not "
+                             "that the market is wrong; the reverse DCF shows what the price implies."))
+    return out

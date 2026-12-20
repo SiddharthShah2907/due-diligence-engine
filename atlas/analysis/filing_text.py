@@ -92,6 +92,10 @@ def html_to_text(html: str) -> str:
             continue  # only leaf-ish blocks to avoid duplication
         t = el.get_text(" ", strip=True)
         if t:
+            lead = _leading_bold(el)
+            if lead and 40 <= len(lead) <= 400 and t.startswith(lead) and len(t) > len(lead) + 40:
+                blocks.append(lead)            # an inline bold heading (e.g. Ford's risk factors) gets its own line
+                t = t[len(lead):].strip()
             blocks.append(t)
     text = "\n".join(blocks)
     text = text.replace("\xa0", " ")
@@ -100,12 +104,29 @@ def html_to_text(html: str) -> str:
     return text
 
 
-def split_sections(text: str) -> dict[str, str]:
-    """Locate 10-K items. The table of contents also contains the headings, so for each
-    item we pick the occurrence that yields the longest section (the real body)."""
+# Plain section titles as standalone lines, for 10-Ks laid out as annual reports (McDonald's, Intel) whose
+# body headings carry no "Item N" and whose item numbers appear only in a cross-reference index.
+HEADING_PATTERNS = {
+    "business": r"business",
+    "risk_factors": r"risk\s+factors",
+    "unresolved": r"unresolved\s+staff\s+comments",
+    "cybersecurity": r"cybersecurity",
+    "properties": r"properties",
+    "legal": r"legal\s+proceedings",
+    "mdna": r"management['’]?s\s+discussion\s+and\s+analysis(\s+of\s+financial\s+condition\s+and\s+results\s+of\s+operations)?",
+    "market_risk": r"quantitative\s+and\s+qualitative\s+disclosures?\s+about\s+market\s+risk",
+    "financials": r"financial\s+statements\s+and\s+supplementary\s+data",
+    "controls": r"controls\s+and\s+procedures",
+}
+SHORT_SECTION = 2000      # below this, an "Item N" match is taken to be a contents line, not the body
+
+
+def _longest_bodies(text: str, patterns: dict[str, str], prefix: str, suffix: str) -> dict[str, str]:
+    """For each section, the occurrence that yields the longest body before a different section's heading
+    (the contents page and running page headers also match, but give short bodies)."""
     marks: list[tuple[int, str]] = []
-    for key, pat in SECTION_PATTERNS.items():
-        for m in re.finditer(r"(?im)^\s*" + pat, text):
+    for key, pat in patterns.items():
+        for m in re.finditer(prefix + pat + suffix, text):
             marks.append((m.start(), key))
     marks.sort()
     sections: dict[str, str] = {}
@@ -114,6 +135,42 @@ def split_sections(text: str) -> dict[str, str]:
         body = text[pos:nxt]
         if len(body) > len(sections.get(key, "")):
             sections[key] = body
+    return sections
+
+
+_BOLD_STYLE = re.compile(r"font-weight\s*:\s*(bold|[6-9]00)", re.I)
+
+
+def _is_bold(node) -> bool:
+    while node is not None and getattr(node, "name", None) not in (None, "div", "p", "li", "td"):
+        if node.name in ("b", "strong") or _BOLD_STYLE.search(node.get("style", "") or ""):
+            return True
+        node = node.parent
+    return False
+
+
+def _leading_bold(el) -> str:
+    """Text of the bold run a block starts with ('' if it does not start bold)."""
+    parts: list[str] = []
+    for s in el.find_all(string=True):
+        if not s.strip():
+            continue
+        if not _is_bold(s.parent):
+            break
+        parts.append(s.strip())
+    return " ".join(parts)
+
+
+def split_sections(text: str) -> dict[str, str]:
+    """Locate 10-K items. The table of contents also contains the headings, so for each
+    item we pick the occurrence that yields the longest section (the real body). Sections the
+    "Item N" headings leave near-empty are looked up again by their plain titles."""
+    sections = _longest_bodies(text, SECTION_PATTERNS, r"(?im)^\s*", "")
+    if any(len(sections.get(k, "")) < SHORT_SECTION for k in ("business", "risk_factors", "mdna")):
+        plain = _longest_bodies(text, HEADING_PATTERNS, r"(?im)^\s*(item\s*\d+[a-c]?\s*[\.\:\-—–]?\s*)?", r"\s*\.?\s*$")
+        for key, body in plain.items():
+            if len(sections.get(key, "")) < SHORT_SECTION and len(body) > len(sections.get(key, "")):
+                sections[key] = body
     return sections
 
 

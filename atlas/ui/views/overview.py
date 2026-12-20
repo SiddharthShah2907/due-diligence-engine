@@ -8,7 +8,7 @@ from ...config import SETTINGS
 from ...core import fmt
 from ...services.llm import provider_name
 from ...services.watchlist import Watchlist
-from ...analysis.dcf import DCFError, as_entered, default_assumptions, default_wacc_inputs, run_dcf
+from ...analysis.dcf import DCFError, as_entered, default_assumptions, default_wacc_inputs, reasonableness, run_dcf
 from ...analysis.highlights import item_trend, metric_trend
 from ...analysis.risk import HIGH, MEDIUM, build_risk_register
 from ...analysis.scores import altman_z, piotroski
@@ -57,9 +57,16 @@ def _valuation_snapshot(r) -> None:
         mc = snap.market_cap.value if snap.market_cap else None
         w, _ = default_wacc_inputs(f, mc, snap.beta, est)
         res = run_dcf(as_entered(default_assumptions(f, w.wacc), w))
-        up = (res.per_share / price - 1) if (price and res.per_share) else None
-        rows.append(["DCF value per share", fmt.per_share(res.per_share)])
-        rows.append(["Implied upside", fmt.pct(up, signed=True) if up is not None else "—"])
+        checks = reasonableness(res, price, snap.multiple("ev_ebitda"), r.is_financial)
+        if res.equity_value <= 0:
+            rows.append(["DCF value per share", "n/m (negative equity value)"])
+        else:
+            up = (res.per_share / price - 1) if (price and res.per_share) else None
+            rows.append(["DCF value per share", fmt.per_share(res.per_share)])
+            rows.append(["Implied upside", fmt.pct(up, signed=True) if up is not None else "—"])
+        if checks:
+            rows.append(["Reasonableness", f"{len(checks)} flag{'s' if len(checks) > 1 else ''}: "
+                         + ", ".join(k.title.lower() for k in checks[:2]) + (" …" if len(checks) > 2 else "")])
     except DCFError as exc:
         rows.append(["DCF", f"n/a ({str(exc)[:40]})"])
     rows += [["EV / EBITDA", fmt.mult(snap.multiple("ev_ebitda"))], ["P / E", fmt.mult(snap.multiple("pe"))],

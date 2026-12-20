@@ -54,6 +54,12 @@ def callout(text: str, kind: str = "", bold: str = "") -> None:
     html(f'<div class="at-callout {e(kind)}">{b}{e(text)}</div>')
 
 
+def check_list(title: str, items: Sequence[tuple[str, str]], kind: str = "warn") -> None:
+    """A callout holding a short list of named findings (title, explanation)."""
+    lis = "".join(f"<li><b>{e(t)}.</b> {e(x)}</li>" for t, x in items)
+    html(f'<div class="at-callout {e(kind)}"><b>{e(title)}</b><ul class="at-checks">{lis}</ul></div>')
+
+
 def empty(text: str) -> None:
     html(f'<div class="at-empty">{e(text)}</div>')
 

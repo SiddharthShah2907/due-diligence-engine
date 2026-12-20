@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from ...analysis.comps import COMP_METRICS, build_comps, find_peers
-from ...analysis.dcf import (SCENARIO_SHIFTS, DCFAssumptions, DCFError, WACCInputs, default_assumptions,
+from ...analysis.dcf import (SCENARIO_SHIFTS, reasonableness, DCFAssumptions, DCFError, WACCInputs, default_assumptions,
                              default_wacc_inputs, fade, implied_growth, ttm_base, probability_weighted, run_dcf, scenarios,
                              sensitivity)
 from ...analysis.market_snapshot import MULTIPLE_LABELS, ttm_multiples
@@ -225,7 +225,14 @@ def _dcf_tab(r) -> None:
             c.kpi("Implied exit multiple", fmt.mult(res.implied_exit_multiple), "TV / final-year EBITDA"),
             c.kpi("WACC / g", f"{fmt.pct(wacc, 2)} / {fmt.pct(tg, 2)}", "Discount rate / terminal growth", "assumption"),
         ])
-        if res.tv_share_of_ev > 0.8:
+        checks = reasonableness(res, price, r.market.multiple("ev_ebitda"), r.is_financial)
+        if checks:
+            c.check_list(f"Reasonableness checks · {len(checks)} flagged",
+                         [(k.title, k.text) for k in checks])
+            st.caption("Screens on the output, not corrections: value more than 50% from the price, exit multiple "
+                       "outside ×1.5 of today's EV/EBITDA, WACC within 3pp of terminal growth, negative equity value, "
+                       "or a financial company. The numbers above are unchanged.")
+        elif res.tv_share_of_ev > 0.8:
             c.callout(f"Terminal value is {res.tv_share_of_ev * 100:.0f}% of EV: the result is dominated by long-run "
                       "assumptions. Treat the point estimate with caution.", "warn")
         rows = []

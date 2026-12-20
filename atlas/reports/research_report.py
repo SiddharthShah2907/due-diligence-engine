@@ -14,7 +14,7 @@ from typing import Optional
 
 from ..core import fmt
 from ..core.metrics import METRIC_BY_KEY, cagr, fmt_metric
-from ..analysis.dcf import implied_growth, scenarios
+from ..analysis.dcf import implied_growth, reasonableness, scenarios
 from ..analysis.scores import altman_z, piotroski
 from ..analysis.risk import DISCLOSED, HIGH, MEDIUM, RiskRegister
 
@@ -164,11 +164,14 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
         if r.severity in (HIGH, MEDIUM) and r.category != "Data quality":
             bear.append(f"{r.title} ({r.severity.lower()} severity): {r.description}")
     upside = None
-    if dcf_result is not None and dcf_result.per_share is not None and price:
+    checks = reasonableness(dcf_result, price, research.market.multiple("ev_ebitda") if research.market else None,
+                            research.is_financial) if dcf_result is not None else []
+    if dcf_result is not None and dcf_result.per_share is not None and price and dcf_result.equity_value > 0:
         upside = dcf_result.per_share / price - 1
-        (bull if upside > 0.15 else bear if upside < -0.15 else bull).append(
-            f"Base-case DCF value of {fmt.per_share(dcf_result.per_share)} vs price {fmt.per_share(price)} "
-            f"({upside * 100:+.0f}%), under the stated assumptions.")
+        if not checks:   # a flagged DCF is shown in the valuation section, not counted as a factor
+            (bull if upside > 0.15 else bear if upside < -0.15 else bull).append(
+                f"Base-case DCF value of {fmt.per_share(dcf_result.per_share)} vs price {fmt.per_share(price)} "
+                f"({upside * 100:+.0f}%), under the stated assumptions.")
 
     sections: list[ReportSection] = []
 
@@ -184,8 +187,13 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
     es.paragraphs.append(
         f"The automated review identifies {len(bull)} supportive and {len(bear)} adverse factors, and a risk register of "
         f"{cnt[HIGH]} high and {cnt[MEDIUM]} medium-severity items. "
-        + ("Valuation: " + (f"base-case DCF implies {fmt.per_share(dcf_result.per_share)} per share" if dcf_result and dcf_result.per_share else "DCF not available")
-           + (f", {upside * 100:+.0f}% vs the current price." if upside is not None else ".")))
+        + ("Valuation: " + (f"base-case DCF implies {fmt.per_share(dcf_result.per_share)} per share"
+                            if dcf_result and dcf_result.per_share and dcf_result.equity_value > 0
+                            else "the base-case DCF gives a negative equity value" if dcf_result
+                            else "DCF not available")
+           + (f", {upside * 100:+.0f}% vs the current price" if upside is not None else "")
+           + (f" ({len(checks)} reasonableness check{'s' if len(checks) > 1 else ''} flagged; see Valuation)."
+              if checks else ".")))
     es.note = "Draft generated from ATLAS outputs; verify before use."
     sections.append(es)
 
@@ -269,6 +277,8 @@ def build_report(research, risks: RiskRegister, dcf_result=None, comps=None, dcf
             + (f" (implied exit multiple {dcf_result.implied_exit_multiple:.1f}x EBITDA)." if dcf_result.implied_exit_multiple else "."))
         for w in a.warnings:
             val.paragraphs.append(f"Data gap: {w}")
+        for k in checks:
+            val.paragraphs.append(f"Reasonableness check: {k.title}. {k.text}")
         if dcf_result.per_share is not None:
             sc = scenarios(a)
             if all(x.result is not None and x.result.per_share is not None for x in sc):

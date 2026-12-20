@@ -960,3 +960,102 @@ def test_altman_ebit_falls_back_to_pretax_plus_interest():
     z = altman_z(build_fundamentals(cf), market_cap=900.0, sic="3711", is_financial=False)
     assert z.score == pytest.approx(3.395)                 # EBIT = 130 + 20 = 150, as in the worked example
     assert "EBIT is calculated" in z.note and "Interest expense" in z.note
+
+
+def test_diligence_handles_equal_top_shares_on_two_revenue_axes():
+    # Rivian: one member is 100% of revenue on two axes; ties must not compare the slices.
+    from atlas.analysis.diligence import build_diligence
+    from atlas.analysis.risk import build_risk_register
+    from atlas.data.sec import FilingRef
+    from atlas.data.xbrl_instance import RevenueComposition, RevenueSlice
+    from tests.test_review_fixes import _research
+    r = _research(_altman_company())
+    fil = FilingRef(accession="0000000001-25-000001", form="10-K", filing_date="2025-02-01",
+                    report_date="2024-12-31", primary_document="x.htm", cik=1)
+    s1 = RevenueSlice("SegmentsAxis", "Segment", "AutoMember", "Auto", 1100.0)
+    s2 = RevenueSlice("ProductOrServiceAxis", "Product", "AutoMember", "Auto", 1100.0)
+    r.revenue_mix = RevenueComposition(filing=fil, period_end="2024-12-31", concept="Revenues", consolidated=1100.0,
+                                       by_axis={"SegmentsAxis": [s1], "ProductOrServiceAxis": [s2]})
+    d = build_diligence(r, build_risk_register(r))
+    assert any("100% of revenue" in st.text for sec in d.sections for st in sec.statements)
+
+
+def _dcf_case(**kw):
+    from atlas.analysis.dcf import DCFAssumptions
+    base = dict(base_revenue=1000.0, revenue_growth=[0.03] * 5, ebitda_margin=[0.30] * 5, da_pct_revenue=0.05,
+                capex_pct_revenue=0.05, nwc_pct_incremental_revenue=0.05, tax_rate=0.21, wacc=0.09,
+                terminal_growth=0.025, net_debt=200.0, minority_interest=0.0, diluted_shares=100.0)
+    base.update(kw)
+    return DCFAssumptions(**base)
+
+
+def test_reasonableness_is_quiet_for_a_plausible_case():
+    from atlas.analysis.dcf import reasonableness, run_dcf
+    res = run_dcf(_dcf_case())
+    m = res.implied_exit_multiple
+    assert reasonableness(res, price=res.per_share * 1.1, market_ev_ebitda=m * 0.9) == []
+
+
+def test_reasonableness_flags_thin_spread_far_price_and_exit_multiple():
+    from atlas.analysis.dcf import reasonableness, run_dcf
+    res = run_dcf(_dcf_case(wacc=0.045))
+    keys = {c.key for c in reasonableness(res, price=res.per_share / 3, market_ev_ebitda=7.0)}
+    assert keys == {"spread", "far", "exit_multiple"}
+    spread = next(c for c in reasonableness(res) if c.key == "spread")
+    assert "Raising WACC by 0.5pp" in spread.text and "%" in spread.text
+
+
+def test_reasonableness_flags_negative_equity_and_financials_without_far_price():
+    from atlas.analysis.dcf import reasonableness, run_dcf
+    res = run_dcf(_dcf_case(net_debt=1e6))
+    keys = [c.key for c in reasonableness(res, price=50.0, is_financial=True)]
+    assert keys == ["financial", "negative"]          # "far" is not added on top of a negative value
+
+
+def test_report_does_not_count_a_flagged_dcf_as_a_factor():
+    from atlas.core.models import Fact
+    from atlas.analysis.dcf import run_dcf
+    from atlas.analysis.risk import build_risk_register
+    from atlas.reports.research_report import build_report
+    from tests.test_review_fixes import _research
+    r = _research(_altman_company())
+    res = run_dcf(_dcf_case(wacc=0.045))
+    r.market.price = Fact(value=res.per_share / 3, kind="market", source="test")
+    rep = build_report(r, build_risk_register(r), res)
+    text = " ".join(" ".join(s.paragraphs + s.bullets) for s in rep.sections)
+    assert "Base-case DCF value of" not in text
+    assert "Reasonableness check: Far from the market price" in text and "reasonableness checks flagged" in text
+
+
+def test_sections_found_from_plain_headings_when_items_are_only_in_an_index():
+    # McDonald's / Intel layout: body headings carry no "Item 1A"; the item numbers appear only in an index.
+    from atlas.analysis.filing_text import split_sections
+    para = "We face risks that could materially affect our business and results of operations in many ways. " * 8
+    text = "\n".join([
+        "Table of Contents", "Risk Factors", "1", "Cybersecurity", "2",           # contents page
+        "Management's Discussion and Analysis of Financial Condition and Results of Operations",
+        "Revenues increased primarily due to higher comparable sales across segments and markets. " * 6,
+        "RISK FACTORS", para, "Risk Factors", para,                             # running page header repeats
+        "CYBERSECURITY", "We maintain a cybersecurity programme overseen by the board and audit committee. " * 6,
+        "Form 10-K cross-reference index", "Item 1A. Risk Factors", "Page 26", "Item 7. Management's Discussion", "Page 9",
+    ])
+    s = split_sections(text)
+    assert s["risk_factors"].startswith("RISK FACTORS") and len(s["risk_factors"]) > 1500
+    assert "cybersecurity programme" not in s["risk_factors"]
+    assert "comparable sales" in s["mdna"]
+
+
+def test_inline_bold_risk_headings_become_their_own_lines():
+    # Ford: <div><span bold>Heading sentence.</span><span>Body…</span></div>
+    from atlas.analysis.filing_text import _risk_headings, html_to_text
+    from atlas.data.sec import FilingRef
+    body = "Body text explaining the risk in detail, with consequences for results and cash flow. " * 5
+    heads = ["Ford’s long-term success depends on delivering the plan, including improving cost competitiveness.",
+             "Ford’s products could be affected by defects that result in recall campaigns and warranty costs."]
+    html = "<html><body><div><span>ITEM 1A. Risk Factors.</span></div>" + "".join(
+        f'<div><span style="font-style:italic;font-weight:700">{h}</span><span style="font-weight:400"> {body}</span></div>'
+        for h in heads) + "<div><span>End.</span></div></body></html>"
+    text = html_to_text(html)
+    assert heads[0] in text.split("\n")
+    fil = FilingRef(form="10-K", filing_date="", report_date="", accession="", primary_document="")
+    assert [e.text for e in _risk_headings(text, fil)] == heads

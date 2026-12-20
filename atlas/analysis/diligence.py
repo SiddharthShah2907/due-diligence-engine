@@ -128,7 +128,9 @@ def build_diligence(research, risks: RiskRegister, comps=None, use_llm: bool = F
             s.add(FACT, f"{slices[0].axis_label} revenue, period ended {mix.period_end}: {parts}.{note}",
                   f"{mix.filing.form} filed {mix.filing.filing_date}, XBRL {mix.concept} by {axis} (acc. {mix.filing.accession})",
                   mix.filing.index_url)
-        biggest = max((sl[0].value / mix.consolidated, sl[0]) for sl in mix.by_axis.values() if mix.consolidated) if mix.consolidated else None
+        # Ties (the same member share on two axes) must not compare the slices themselves.
+        biggest = max(((sl[0].value / mix.consolidated, sl[0]) for sl in mix.by_axis.values() if sl),
+                      key=lambda x: x[0], default=None) if mix.consolidated else None
         if biggest and biggest[0] > 0.5:
             s.add(INTERP, f"{biggest[1].member_label} represents {biggest[0] * 100:.0f}% of revenue — the business is "
                           "concentrated in a single line/region; its trajectory dominates the investment case.",
