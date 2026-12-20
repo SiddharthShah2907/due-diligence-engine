@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -17,10 +18,56 @@ from typing import Any, Optional
 from ..config import SETTINGS
 
 
+PRUNE_EVERY = 200        # writes between size checks
+PRUNE_TO = 0.8           # after pruning, the cache holds at most this share of its budget
+
+
 class DiskCache:
-    def __init__(self, root: Optional[Path] = None):
+    """Disk cache with a size budget: beyond it, the least recently written files are removed first.
+    Everything here can be fetched again from its source, so pruning only costs a refetch."""
+
+    def __init__(self, root: Optional[Path] = None, max_bytes: Optional[float] = None):
         self.root = Path(root or SETTINGS.cache_dir)
         self.root.mkdir(parents=True, exist_ok=True)
+        self.max_bytes = max_bytes if max_bytes is not None else SETTINGS.cache_max_mb * 1024 * 1024
+        self._writes = 0
+        self._lock = threading.Lock()
+
+    def prune(self) -> int:
+        """Remove the oldest files until the cache is within PRUNE_TO of its budget. Returns files removed."""
+        files = []
+        for p in self.root.rglob("*"):
+            try:
+                if p.is_file():
+                    st = p.stat()
+                    files.append((st.st_mtime, st.st_size, p))
+            except OSError:
+                continue
+        total = sum(sz for _, sz, _ in files)
+        if total <= self.max_bytes:
+            return 0
+        target = self.max_bytes * PRUNE_TO
+        removed = 0
+        for _, sz, p in sorted(files):
+            if total <= target:
+                break
+            try:
+                p.unlink()
+                total -= sz
+                removed += 1
+            except OSError:
+                continue
+        return removed
+
+    def _maybe_prune(self) -> None:
+        with self._lock:
+            self._writes += 1
+            due = self._writes % PRUNE_EVERY == 1    # first write of a process, then every PRUNE_EVERY
+        if due:
+            try:
+                self.prune()
+            except Exception:   # housekeeping must never break a request
+                pass
 
     def _path(self, namespace: str, key: str, ext: str) -> Path:
         h = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
@@ -55,6 +102,7 @@ class DiskCache:
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
+        self._maybe_prune()
 
 
 CACHE = DiskCache()

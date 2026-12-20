@@ -22,13 +22,25 @@ setting `PYTHONPATH`.
    variables):
    ```toml
    EDGAR_IDENTITY = "Your Name you@example.com"
-   ANTHROPIC_API_KEY = "..."     # optional
+   ANTHROPIC_API_KEY = "..."     # optional; also needs ATLAS_PUBLIC_LLM = "1" on a public deployment
    ```
+   Use your own name and email in `EDGAR_IDENTITY`: the SEC requires a real contact and may block the
+   default.
 3. `.streamlit/config.toml` (committed) sets the dark theme, keeps XSRF protection on and limits uploads to
    10 MB. Don't disable CORS or XSRF protection.
-4. The disk cache (`data/cache`) and watchlist (`data/user`) live on the instance's filesystem. On hosts
-   with ephemeral disks the watchlist resets on restart. Point `ATLAS_USER_DIR` at persistent storage if
-   the host provides it.
+4. **Public mode.** A shared deployment serves every visitor from one instance, so ATLAS runs in public
+   mode there: each visitor's watchlist lives in their own browser session (with download / upload to keep
+   it), and AI synthesis stays off even when an API key is set. Public mode switches on by itself on
+   Streamlit Community Cloud; elsewhere set `ATLAS_PUBLIC = "1"` (or `"0"` to force a private,
+   file-backed watchlist on a single-user host).
+5. **AI synthesis on a public deployment** spends the owner's API credits on every visitor's behalf, so it
+   is opt-in: set `ATLAS_PUBLIC_LLM = "1"` as well as the key. Each visitor may then generate
+   `ATLAS_LLM_REPORTS_PER_SESSION` AI-assisted diligence reports (default 3; each is up to 12 short
+   model calls). Rule-based reports are unlimited. Set a spend limit on the API key as well.
+6. The disk cache (`data/cache`) is capped at `ATLAS_CACHE_MAX_MB` (default 2000); beyond it the least
+   recently written files are removed (they are refetched from SEC EDGAR when next needed). In private
+   mode the watchlist file lives in `data/user`; on hosts with ephemeral disks it resets on restart, so
+   point `ATLAS_USER_DIR` at persistent storage if the host provides it.
 
 ## Operational notes
 
@@ -46,3 +58,5 @@ setting `PYTHONPATH`.
 - [ ] Without market data, multiples show "—" (never $0) and a manual price unlocks them
 - [ ] Research Reports → PDF downloads
 - [ ] No API keys appear in logs or page source
+- [ ] Public deployment: the sidebar says "Shared deployment"; a watchlist added in one browser does not
+      appear in another; Portfolio → "Save or restore your watchlist" downloads and re-uploads it

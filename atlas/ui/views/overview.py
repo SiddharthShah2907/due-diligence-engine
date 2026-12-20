@@ -7,13 +7,12 @@ import streamlit as st
 from ...config import SETTINGS
 from ...core import fmt
 from ...services.llm import provider_name
-from ...services.watchlist import Watchlist
 from ...analysis.dcf import DCFError, as_entered, default_assumptions, default_wacc_inputs, reasonableness, run_dcf
 from ...analysis.highlights import item_trend, metric_trend
 from ...analysis.risk import HIGH, MEDIUM, build_risk_register
 from ...analysis.scores import altman_z, piotroski
 from .. import charts, components as c
-from ..state import DEMO_TICKER, active_ticker, beta_from_prices, company_strip, get_research, set_ticker
+from ..state import watchlist, DEMO_TICKER, active_ticker, beta_from_prices, company_strip, get_research, set_ticker
 
 MODULES = [
     ("Company Research", "Profile, key figures with filing-level provenance, revenue mix, filings."),
@@ -147,7 +146,7 @@ def _about() -> None:
                ["", "na", "wrap " + ("pos" if llm else "na")]]
         c.html(c.simple_table(["Source", "Role", "Status"], rows, classes=cls))
         c.section("Watchlist", "Portfolio module")
-        wl = Watchlist()
+        wl = watchlist()
         items = wl.items()
         if not items:
             c.empty("No companies on the watchlist yet. Add them from the Portfolio module.")

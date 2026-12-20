@@ -14,11 +14,10 @@ from ...analysis.universe import UNIVERSE_META, research_sectors
 from ...core import fmt
 from ...data.market import get_price_history, parse_price_csv
 from ...data.sec import DataUnavailable, get_sec_client
-from ...services.watchlist import Watchlist
 from .. import charts, components as c
 from .. import theme as T
 from ...services.batch import load_many
-from ..state import active_ticker
+from ..state import watchlist, active_ticker
 
 
 @st.cache_data(ttl=12 * 3600, show_spinner=False)
@@ -106,7 +105,7 @@ def _results(res, bench: str) -> None:
 
 
 def _portfolio_tab() -> None:
-    default = st.session_state.get("bt_weights") or {i.ticker: 1.0 for i in Watchlist().items()} or \
+    default = st.session_state.get("bt_weights") or {i.ticker: 1.0 for i in watchlist().items()} or \
         ({active_ticker(): 100.0} if active_ticker() else {"NKE": 50.0, "KO": 50.0})
     tot = sum(default.values()) or 1.0
     df = pd.DataFrame([{"Ticker": k, "Weight (%)": round(v / tot * 100, 2)} for k, v in default.items()])
@@ -164,7 +163,7 @@ def _screen_tab() -> None:
     c.callout("At each rebalance date ATLAS rebuilds every company's financial statements using only 10-K data "
               "filed before that date (same-day filings are excluded), ranks the universe on the chosen metric and holds the top N equally "
               "weighted. The selection table below shows exactly what was known at each date.", bold="Point-in-time.")
-    wl = Watchlist().tickers()
+    wl = watchlist().tickers()
     col1, col2 = st.columns([1.4, 1], gap="large")
     with col1:
         default = ", ".join(wl) if len(wl) >= 4 else ", ".join(research_sectors().get("Consumer Staples", [])[:15])

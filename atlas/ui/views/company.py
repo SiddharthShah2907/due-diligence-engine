@@ -6,10 +6,9 @@ import streamlit as st
 
 from ...core import fmt
 from ...core.models import Fact
-from ...services.watchlist import Watchlist
 from .. import charts, components as c
 from ...analysis.price_events import filing_events, period_returns
-from ..state import BETA_BENCHMARK, company_strip, prices_with_benchmark, require_company
+from ..state import watchlist, BETA_BENCHMARK, company_strip, prices_with_benchmark, require_company
 
 
 def _ratio_kpi(r, key: str, label: str, fmt_fn, sub: str) -> str:
@@ -62,7 +61,7 @@ def render() -> None:
     company_strip(r)
     top_l, top_r = st.columns([3, 1])
     with top_r:
-        wl = Watchlist()
+        wl = watchlist()
         if r.ticker in wl.tickers():
             st.caption("On your watchlist")
         elif st.button("Add to watchlist", use_container_width=True):

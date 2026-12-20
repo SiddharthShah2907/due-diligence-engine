@@ -59,13 +59,24 @@ class Change:
     message: str
 
 
+MAX_IMPORT_BYTES = 512_000
+MAX_ITEMS = 200
+
+
 class Watchlist:
-    def __init__(self, path: Optional[Path] = None):
+    """File-backed by default. With ``store`` (a dict, e.g. a Streamlit session's state) it lives in
+    memory instead: on a shared public deployment each visitor then has their own list."""
+
+    def __init__(self, path: Optional[Path] = None, store: Optional[dict] = None):
+        self.store = store
         self.path = Path(path or (SETTINGS.user_data_dir / "watchlist.json"))
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if store is None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
 
     # ---------------------------------------------------------------- storage
     def _load(self) -> dict:
+        if self.store is not None:
+            return json.loads(json.dumps(self.store.get("data") or {"items": [], "snapshots": {}}))
         if not self.path.exists():
             return {"items": [], "snapshots": {}}
         try:
@@ -80,6 +91,9 @@ class Watchlist:
             return {"items": [], "snapshots": {}}
 
     def _save(self, data: dict) -> None:
+        if self.store is not None:
+            self.store["data"] = data
+            return
         fd, tmp = tempfile.mkstemp(dir=str(self.path.parent), suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -88,6 +102,42 @@ class Watchlist:
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
+
+    # ---------------------------------------------------------- export/import
+    def export_json(self) -> str:
+        return json.dumps(self._load(), indent=2)
+
+    def import_json(self, raw: bytes | str) -> int:
+        """Replace the list with an exported file. Validates every field; returns the item count."""
+        if len(raw) > MAX_IMPORT_BYTES:
+            raise ValueError("File is too large to be an ATLAS watchlist export.")
+        data = json.loads(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise ValueError("Not an ATLAS watchlist export (no item list).")
+        items = []
+        for it in data["items"][:MAX_ITEMS]:
+            t = str(it.get("ticker", "")).strip().upper()
+            if not TICKER_RE.match(t):
+                raise ValueError(f"Invalid ticker in file: {t[:12]!r}.")
+            items.append(asdict(WatchItem(ticker=t, name=str(it.get("name", ""))[:120],
+                                          sector=str(it.get("sector", ""))[:60], added=str(it.get("added", ""))[:40],
+                                          notes=str(it.get("notes", ""))[:2000],
+                                          weight=float(it.get("weight", 0.0) or 0.0))))
+        snaps = data.get("snapshots") if isinstance(data.get("snapshots"), dict) else {}
+        keep = {i["ticker"] for i in items}
+        clean: dict[str, list] = {}
+        for k, v in snaps.items():
+            if k in keep and isinstance(v, list):
+                ok = []
+                for x in v[-50:]:
+                    try:
+                        ok.append(asdict(Snapshot(**x)))
+                    except (TypeError, ValueError):
+                        continue
+                clean[k] = ok
+        snaps = clean
+        self._save({"items": items, "snapshots": snaps})
+        return len(items)
 
     # ------------------------------------------------------------------ items
     def items(self) -> list[WatchItem]:

@@ -15,6 +15,7 @@ from ..data.market import get_price_history
 from ..data.sec import DataUnavailable, get_sec_client
 from ..services.history import clean_ticker_param, push_recent
 from ..services.research import CompanyResearch, load_company
+from ..services.watchlist import Watchlist
 from . import components as c
 
 DEMO_TICKER = "NKE"
@@ -104,6 +105,20 @@ def sync_url() -> None:
         st.session_state["_qp_seen"] = t
 
 
+def watchlist() -> Watchlist:
+    """The visitor's watchlist: a file locally, this browser session's memory on a public deployment."""
+    if SETTINGS.public_mode:
+        return Watchlist(store=st.session_state.setdefault("_watchlist_store", {}))
+    return Watchlist()
+
+
+def llm_reports_left() -> Optional[int]:
+    """AI-assisted reports this session may still generate on a public deployment (None = no cap)."""
+    if not SETTINGS.public_mode:
+        return None
+    return max(0, SETTINGS.llm_reports_per_session - st.session_state.get("_llm_reports", 0))
+
+
 def get_research() -> Optional[CompanyResearch]:
     t = active_ticker()
     if not t:
@@ -144,6 +159,8 @@ def sidebar() -> None:
             t = st.text_input("Ticker", value=active_ticker() or "", max_chars=10)
             if t:
                 set_ticker(t.strip().upper())
+        if SETTINGS.public_mode:
+            st.caption("Shared deployment: your watchlist and inputs stay in this browser session.")
         if st.session_state.get("link_error"):
             st.warning(st.session_state["link_error"], icon=":material/link_off:")
         if not active_ticker():

@@ -8,7 +8,7 @@ from ...analysis.diligence import AI, ASSUME, CALC, FACT, INTERP, build_diligenc
 from ...analysis.risk import build_risk_register
 from ...services.llm import provider_name
 from .. import components as c
-from ..state import company_strip, require_company, financials_available
+from ..state import llm_reports_left, company_strip, require_company, financials_available
 
 KIND_CLASS = {FACT: "reported", CALC: "calculated", INTERP: "neu", ASSUME: "assumption", AI: "ai"}
 
@@ -37,11 +37,17 @@ def render() -> None:
     if not financials_available(r):
         return
     llm = provider_name()
+    left = llm_reports_left()
     col1, col2, col3 = st.columns([1.2, 1.4, 2])
-    use_llm = col1.toggle("AI synthesis", value=False, disabled=llm is None,
+    use_llm = col1.toggle("AI synthesis", value=False, disabled=llm is None or left == 0,
                           help="Adds a short cited synthesis per section. Requires ANTHROPIC_API_KEY or OPENAI_API_KEY.")
     if llm is None:
-        col2.caption("AI synthesis off — no LLM key configured. The report is fully rule-based and sourced.")
+        col2.caption("AI synthesis off — not configured for this deployment. The report is fully rule-based and "
+                     "sourced.")
+    elif left is not None:
+        col2.caption(f"{left} AI-assisted report{'s' if left != 1 else ''} left in this session (shared deployment)."
+                     if left else "AI-assisted report limit reached for this session; rule-based reports are "
+                                  "unlimited.")
     comps = st.session_state.get(f"comps_{r.ticker}")
     col3.caption("Peer comparison: " + ("included (from Valuation module)." if comps else
                                         "not yet built — build comps in Valuation to include peer context."))
@@ -51,6 +57,8 @@ def render() -> None:
             with st.spinner("Assembling evidence…" + (" and requesting AI synthesis" if use_llm else "")):
                 risks = build_risk_register(r)
                 st.session_state[key] = build_diligence(r, risks, comps=comps, use_llm=use_llm)
+                if use_llm:
+                    st.session_state["_llm_reports"] = st.session_state.get("_llm_reports", 0) + 1
         rep = st.session_state[key]
     else:
         c.callout("The report covers business model, revenue composition, competitive positioning, industry dynamics, "

@@ -1096,3 +1096,91 @@ def test_class_shares_fall_back_to_basic_berkshire_style():
     cs = {c.label: c for c in parse_class_shares(x + "</xbrl>", "2025-12-31")}
     assert cs["Class B"].basis == "basic" and cs["Class B"].diluted_shares == 2157335139.0
     assert cs["Class B"].eps_diluted == 31.04
+
+
+# --- Claude API call (stubbed client: no network) ------------------------------------------------
+class _FakeMessages:
+    def __init__(self, stop="end_turn"):
+        self.kwargs, self.stop = None, stop
+
+    def create(self, **kw):
+        from types import SimpleNamespace as NS
+        self.kwargs = kw
+        return NS(stop_reason=self.stop, content=[NS(type="thinking", thinking=""), NS(type="text", text="Note [S1].")])
+
+
+def _fake_client(stop="end_turn"):
+    from types import SimpleNamespace as NS
+    m, b = _FakeMessages(stop), _FakeMessages(stop)
+    return NS(messages=m, beta=NS(messages=b)), m, b
+
+
+def _llm_settings(monkeypatch, **kw):
+    from dataclasses import replace
+    from atlas.services import llm
+    monkeypatch.setattr(llm, "SETTINGS", replace(llm.SETTINGS, anthropic_api_key="test-key", **kw))
+    return llm
+
+
+def test_anthropic_call_uses_default_fallback_and_low_effort(monkeypatch):
+    llm = _llm_settings(monkeypatch, anthropic_model="claude-opus-5-5")
+    client, plain, beta = _fake_client()
+    monkeypatch.setattr(llm, "_anthropic_client", lambda: client)
+    assert llm._call_anthropic("sys", "user") == "Note [S1]."
+    kw = beta.kwargs
+    assert plain.kwargs is None and kw["fallbacks"] == "default" and kw["betas"] == ["server-side-fallback-2026-07-01"]
+    assert kw["output_config"] == {"effort": "low"} and kw["max_tokens"] >= 4000 and "thinking" not in kw
+
+
+def test_anthropic_call_plain_for_other_models_and_refusal_raises(monkeypatch):
+    llm = _llm_settings(monkeypatch, anthropic_model="claude-haiku-4-5")
+    client, plain, beta = _fake_client()
+    monkeypatch.setattr(llm, "_anthropic_client", lambda: client)
+    llm._call_anthropic("sys", "user")
+    assert beta.kwargs is None and "output_config" not in plain.kwargs and "fallbacks" not in plain.kwargs
+    client, _, _ = _fake_client(stop="refusal")
+    monkeypatch.setattr(llm, "_anthropic_client", lambda: client)
+    with pytest.raises(llm.LLMUnavailable):
+        llm._call_anthropic("sys", "user")
+
+
+def test_public_mode_hides_the_llm_unless_the_owner_opts_in(monkeypatch):
+    llm = _llm_settings(monkeypatch, public_mode=True, public_llm=False)
+    assert llm.provider_name() is None
+    llm = _llm_settings(monkeypatch, public_mode=True, public_llm=True)
+    assert llm.provider_name() == "anthropic"
+
+
+def test_session_watchlist_is_separate_per_store_and_round_trips():
+    from atlas.services.watchlist import Watchlist
+    a, b = {}, {}
+    wa = Watchlist(store=a)
+    assert wa.add("NKE", "Nike", "Consumer") and Watchlist(store=b).items() == []
+    dump = wa.export_json()
+    wc = Watchlist(store={})
+    assert wc.import_json(dump) == 1 and wc.tickers() == ["NKE"]
+
+
+def test_watchlist_import_rejects_bad_files():
+    from atlas.services.watchlist import Watchlist
+    w = Watchlist(store={})
+    for bad in ('[1,2]', '{"items": [{"ticker": "rm -rf /"}]}', "x" * 600_000):
+        with pytest.raises(ValueError):
+            w.import_json(bad)
+    n = w.import_json('{"items": [{"ticker": "aapl", "notes": "ok"}], "snapshots": {"AAPL": [{"bogus": 1}], "ZZ": []}}')
+    assert n == 1 and w.snapshots("AAPL") == []
+
+
+def test_disk_cache_prunes_oldest_files_beyond_its_budget(tmp_path):
+    import os, time
+    from atlas.data.cache import DiskCache
+    c = DiskCache(tmp_path, max_bytes=10_000)
+    for i in range(30):
+        c.set("docs", f"k{i}", "x" * 1000, ext="txt")
+        p = c._path("docs", f"k{i}", "txt")
+        os.utime(p, (time.time() - 1000 + i, time.time() - 1000 + i))   # k0 oldest … k29 newest
+    removed = c.prune()
+    total = sum(f.stat().st_size for f in tmp_path.rglob("*") if f.is_file())
+    assert removed > 0 and total <= 8_000                       # pruned to 80% of the budget
+    assert c.get("docs", "k29", None, ext="txt") is not None    # newest kept
+    assert c.get("docs", "k0", None, ext="txt") is None         # oldest gone

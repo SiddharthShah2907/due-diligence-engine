@@ -12,13 +12,13 @@ from ...analysis.mandates import CRITERIA, FAIL, MANDATES, NA, PASS, evaluate, r
 from ...core import fmt
 from ...core.metrics import METRIC_BY_KEY, METRICS
 from ...data.sec import DataUnavailable
-from ...services.watchlist import Watchlist
 from .. import charts, components as c
 from .. import theme as T
 from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 
 from ...services.batch import load_many
-from ..state import active_ticker, get_research, load_light
+from ...config import SETTINGS
+from ..state import watchlist, active_ticker, get_research, load_light
 
 
 def _load_many(tickers: list[str]) -> tuple[dict, list[str]]:
@@ -39,10 +39,33 @@ def _load_many(tickers: list[str]) -> tuple[dict, list[str]]:
     return out, [f"{t}: {msg}" for t, msg in failed.items()]
 
 
+def _keep_or_restore(wl) -> None:
+    """Download / upload the watchlist (always available; essential on a public deployment, where the list
+    lives only in this browser session)."""
+    label = "Save or restore your watchlist" + (" (kept for this session only)" if SETTINGS.public_mode else "")
+    with st.expander(label, expanded=False):
+        if SETTINGS.public_mode:
+            st.caption("This is a shared deployment, so your watchlist is private to this browser session and is "
+                       "cleared when the session ends. Download it to keep it, and upload it next time.")
+        col1, col2 = st.columns(2)
+        col1.download_button("Download watchlist (JSON)", wl.export_json(), file_name="atlas_watchlist.json",
+                             mime="application/json", use_container_width=True, disabled=not wl.items())
+        up = col2.file_uploader("Upload a watchlist file", type=["json"], label_visibility="collapsed",
+                                key="wl_upload")
+        if up is not None and st.session_state.get("_wl_uploaded") != up.file_id:
+            try:
+                n = wl.import_json(up.getvalue())
+                st.session_state["_wl_uploaded"] = up.file_id
+                st.success(f"Restored {n} compan{'y' if n == 1 else 'ies'}.")
+                st.rerun()
+            except ValueError as exc:
+                st.error(f"Could not restore: {exc}")
+
+
 def render() -> None:
     c.page_header("Portfolio", "Watchlist & portfolio research",
                   "Track companies, compare fundamentals, organise by sector and monitor changes in filed data.")
-    wl = Watchlist()
+    wl = watchlist()
     col1, col2, col3 = st.columns([2, 1, 1])
     add = col1.text_input("Add tickers (comma-separated)", placeholder="e.g. MSFT, KO, DECK", max_chars=200)
     if col2.button("Add to watchlist", use_container_width=True) and add:
@@ -63,6 +86,7 @@ def render() -> None:
                 wl.record(r)
                 st.rerun()
 
+    _keep_or_restore(wl)
     items = wl.items()
     if not items:
         c.empty("Your watchlist is empty. Add tickers above — data is loaded from SEC EDGAR and cached.")

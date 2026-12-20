@@ -35,14 +35,39 @@ class Settings:
     openai_model: str
     sec_max_rps: float
     market_data_enabled: bool
+    public_mode: bool = False          # shared deployment: per-session watchlist, AI opt-in
+    public_llm: bool = False           # owner allows AI synthesis on a public deployment
+    llm_reports_per_session: int = 3   # AI-assisted diligence reports one visitor may generate (public mode)
+    cache_max_mb: float = 2000.0       # disk cache budget; oldest files are pruned beyond it
 
     @property
     def llm_available(self) -> bool:
+        if self.public_mode and not self.public_llm:
+            return False
         return bool(self.anthropic_api_key or self.openai_api_key)
 
     @property
     def sec_identity_is_default(self) -> bool:
         return "example.com" in self.sec_user_agent
+
+
+def _flag(name: str) -> bool:
+    return _env(name).lower() in ("1", "true", "yes", "on")
+
+
+def _is_public() -> bool:
+    """ATLAS_PUBLIC=1/0 decides; unset, Streamlit Community Cloud (which mounts apps under /mount/src) is
+    treated as public, because every visitor shares the instance."""
+    if _env("ATLAS_PUBLIC"):
+        return _flag("ATLAS_PUBLIC")
+    return str(ROOT).startswith("/mount/src")
+
+
+def _num(name: str, default: float) -> float:
+    try:
+        return float(_env(name) or default)
+    except ValueError:
+        return default
 
 
 def load_settings() -> Settings:
@@ -56,11 +81,15 @@ def load_settings() -> Settings:
         cache_dir=cache_dir,
         user_data_dir=user_dir,
         anthropic_api_key=_env("ANTHROPIC_API_KEY"),
-        anthropic_model=_env("ATLAS_ANTHROPIC_MODEL", "claude-sonnet-5-5"),
+        anthropic_model=_env("ATLAS_ANTHROPIC_MODEL", "claude-opus-5-5"),
         openai_api_key=_env("OPENAI_API_KEY"),
         openai_model=_env("ATLAS_OPENAI_MODEL", "gpt-4o-mini"),
-        sec_max_rps=float(_env("ATLAS_SEC_MAX_RPS", "8")),
+        sec_max_rps=_num("ATLAS_SEC_MAX_RPS", 8),
         market_data_enabled=_env("ATLAS_MARKET_DATA", "1") not in ("0", "false", "False"),
+        public_mode=_is_public(),
+        public_llm=_flag("ATLAS_PUBLIC_LLM"),
+        llm_reports_per_session=int(_num("ATLAS_LLM_REPORTS_PER_SESSION", 3)),
+        cache_max_mb=_num("ATLAS_CACHE_MAX_MB", 2000),
     )
 
 

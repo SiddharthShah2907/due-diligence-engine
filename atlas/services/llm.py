@@ -47,6 +47,8 @@ class LLMUnavailable(RuntimeError):
 
 
 def provider_name() -> Optional[str]:
+    if not SETTINGS.llm_available:         # includes a public deployment without the owner's opt-in
+        return None
     if SETTINGS.anthropic_api_key:
         return "anthropic"
     if SETTINGS.openai_api_key:
@@ -54,19 +56,44 @@ def provider_name() -> Optional[str]:
     return None
 
 
-def _call_anthropic(system: str, user: str, max_tokens: int = 600) -> str:
-    resp = requests.post(
-        "https://api.anthropic.com/v1/messages",
-        headers={"x-api-key": SETTINGS.anthropic_api_key, "anthropic-version": "2023-06-01",
-                 "content-type": "application/json"},
-        json={"model": SETTINGS.anthropic_model, "max_tokens": max_tokens, "system": system,
-              "messages": [{"role": "user", "content": user}]},
-        timeout=60,
-    )
-    if resp.status_code != 200:
-        raise LLMUnavailable(f"Anthropic API returned HTTP {resp.status_code}.")
-    data = resp.json()
-    return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+# Models that accept the server-side refusal fallback ("default" routes by refusal category) and the
+# effort control. Other models (set via ATLAS_ANTHROPIC_MODEL) get a plain request.
+_FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
+_EFFORT_RE = re.compile(r"^claude-(opus|sonnet|haiku|fable|mythos)-5|^claude-opus-4-[678]|^claude-sonnet-4-6")
+
+
+def _anthropic_client():
+    import anthropic
+    return anthropic.Anthropic(api_key=SETTINGS.anthropic_api_key, timeout=90.0)
+
+
+def _call_anthropic(system: str, user: str, max_tokens: int = 16000) -> str:
+    """One short grounded note. Thinking stays at the model's default (adaptive) with low effort, which
+    suits a 3–5 sentence synthesis; max_tokens leaves room for thinking so the text is never cut off."""
+    import anthropic
+    model = SETTINGS.anthropic_model
+    kwargs = dict(model=model, max_tokens=max_tokens, system=system,
+                  messages=[{"role": "user", "content": user}])
+    if _EFFORT_RE.search(model):
+        kwargs["output_config"] = {"effort": "low"}
+    client = _anthropic_client()
+    try:
+        if model in _FALLBACK_MODELS:
+            resp = client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                                               **kwargs)
+        else:
+            resp = client.messages.create(**kwargs)
+    except anthropic.RateLimitError as exc:
+        raise LLMUnavailable("Anthropic API rate limit reached; try again later.") from exc
+    except anthropic.APIStatusError as exc:
+        raise LLMUnavailable(f"Anthropic API returned HTTP {exc.status_code}.") from exc
+    except anthropic.APIConnectionError as exc:
+        raise LLMUnavailable("Could not reach the Anthropic API.") from exc
+    if resp.stop_reason == "refusal":
+        raise LLMUnavailable("The model declined to write this section.")
+    if resp.stop_reason == "max_tokens":
+        raise LLMUnavailable("The model's answer was cut off.")
+    return "".join(b.text for b in resp.content if b.type == "text")
 
 
 def _call_openai(system: str, user: str, max_tokens: int = 600) -> str:
