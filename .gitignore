@@ -46,6 +46,10 @@ reports/*_due_diligence_*.xlsx
 reports/*_IC_memo_*.md
 reports/*.xlsx
 
+# ATLAS runtime data (SEC response cache, user watchlist)
+data/cache/
+data/user/
+
 # Streamlit
 .streamlit/secrets.toml
 
