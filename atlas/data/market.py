@@ -12,6 +12,8 @@ Set ``ATLAS_MARKET_DATA=0`` to disable network market data entirely (offline / C
 
 from __future__ import annotations
 
+import warnings
+
 import io
 import math
 from dataclasses import dataclass
@@ -88,6 +90,29 @@ def vendor_beta(sym: str, fetch_info: Callable[[], dict], cache: DiskCache = CAC
     return None, None, f"{why}."
 
 
+def _fast_fields(t) -> tuple[Optional[float], Optional[float], Optional[float], str]:
+    """Price, market cap, shares and currency from yfinance's fast_info (the chart endpoint, which Yahoo
+    rarely refuses). yfinance 1.9 marks fast_info deprecated; any failure here falls through to _last_close."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            fi = t.fast_info
+            return (_finite(getattr(fi, "last_price", None)), _finite(getattr(fi, "market_cap", None)),
+                    _finite(getattr(fi, "shares", None)), str(getattr(fi, "currency", "USD") or "USD"))
+    except Exception:
+        return None, None, None, "USD"
+
+
+def _last_close(t) -> Optional[float]:
+    """The latest daily close from price history: a fallback when fast_info gives no price."""
+    try:
+        h = t.history(period="5d", auto_adjust=False)
+        closes = h["Close"].dropna() if h is not None and "Close" in h else None
+        return _finite(float(closes.iloc[-1])) if closes is not None and len(closes) else None
+    except Exception:
+        return None
+
+
 def get_quote(ticker: str) -> Quote:
     if not SETTINGS.market_data_enabled:
         raise DataUnavailable("Market data is disabled (ATLAS_MARKET_DATA=0). Enter a share price manually "
@@ -102,11 +127,9 @@ def get_quote(ticker: str) -> Quote:
         raise DataUnavailable("yfinance is not installed.") from exc
     try:
         t = yf.Ticker(sym)
-        fi = getattr(t, "fast_info", None)
-        price = _finite(getattr(fi, "last_price", None)) if fi is not None else None
-        mcap = _finite(getattr(fi, "market_cap", None)) if fi is not None else None
-        shares = _finite(getattr(fi, "shares", None)) if fi is not None else None
-        currency = str(getattr(fi, "currency", "USD") or "USD") if fi is not None else "USD"
+        price, mcap, shares, currency = _fast_fields(t)
+        if price is None:
+            price = _last_close(t)
         info_box: dict = {}
 
         def fetch_info() -> dict:

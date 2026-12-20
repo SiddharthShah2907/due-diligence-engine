@@ -107,8 +107,9 @@ parallel (six workers).
 * **Restatements and point-in-time data.** By default the latest filed value is used (reflecting
   restatements). Backtests and the signal study rebuild statements using only facts filed strictly before each
   decision date (`as_of`), or as originally reported (`vintage="first"`), to avoid look-ahead bias.
-* **Total debt** is built from balance-sheet debt lines, excluding operating leases. Partial figures
-  (short-term borrowings only) are refused rather than shown as total debt. "Nil debt" is inferred only
+* **Total debt** is built from balance-sheet debt lines, excluding operating leases. Convertible notes count
+  when they are the only long-term debt tagged (Cloudflare, Datadog, Zscaler), never on top of a long-term
+  debt total. Partial figures (short-term borrowings only) are refused rather than shown as total debt. "Nil debt" is inferred only
   when a classified balance sheet is filed with no debt line at all, and is labelled as inferred.
 * **Multi-class share counts.** When a company reports per-share data only by share class (Visa, Berkshire
   Hathaway), ATLAS reads the class figures from the 10-K's XBRL and uses the class whose shares × price matches
@@ -183,6 +184,10 @@ market-dependent feature degrades to "unavailable" plus manual price entry, and 
 
 ## Known limitations
 
+* **Ticker lookup** is exact (or a company name matched word for word). A renamed or delisted ticker (e.g. SQ,
+  now XYZ) is refused with suggestions rather than matched to a similar-looking company.
+* **Non-USD reporters** (e.g. Alibaba, NIO, which report in RMB) tag only US-dollar convenience translations
+  that ATLAS can read. Those figures are shown with a warning, and totals such as debt are not built from them.
 * **Coverage**: US SEC filers only. Foreign private issuers filing IFRS 20-F/40-F are only partly covered,
   because the concept map is us-gaap. Banks and insurers get statements and returns, but leverage, EBITDA and
   working-capital metrics are suppressed as not meaningful.

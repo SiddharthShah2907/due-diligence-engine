@@ -1267,3 +1267,24 @@ def test_default_margin_outside_range_is_limited_and_explained():
     assert a.ebitda_margin[0] == MARGIN_MIN
     assert "outside the model's accepted range" in a.rationale["ebitda_margin"]
     run_dcf(_replace(a, diluted_shares=10.0))   # does not raise
+
+
+# --- Quote survives fast_info failing or disappearing ----------------------------------------
+import pandas as _pd  # noqa: E402
+
+from atlas.data.market import _fast_fields, _last_close  # noqa: E402
+
+
+class _NoFast:
+    @property
+    def fast_info(self):
+        raise AttributeError("removed")
+
+    def history(self, period, auto_adjust):
+        return _pd.DataFrame({"Close": [10.0, 11.5, float("nan")]})
+
+
+def test_quote_falls_back_to_last_close_when_fast_info_fails():
+    t = _NoFast()
+    assert _fast_fields(t) == (None, None, None, "USD")
+    assert _last_close(t) == 11.5

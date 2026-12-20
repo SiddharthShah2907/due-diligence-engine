@@ -196,7 +196,13 @@ def build_fundamentals(companyfacts: dict, as_of: Optional[str] = None,
         notes.append(DataNote("warning", "Company reports under IFRS. ATLAS's statement map currently "
                                          "covers US-GAAP tags only; IFRS line items are not standardised."))
 
-    _derive(items, periods, notes)
+    foreign = _reporting_currency(gaap)
+    if foreign:
+        notes.append(DataNote("warning", f"The company reports in {foreign}. ATLAS reads US-dollar figures only, which "
+                                         "for this company are convenience translations (one exchange rate per "
+                                         "filing) and do not cover every line, so year-on-year changes mix exchange "
+                                         "rates and totals such as debt are not built. Use the filing for analysis."))
+    _derive(items, periods, notes, partial_usd=bool(foreign))
 
     # Concept-switch disclosure: tell the user if the revenue definition changed over time.
     rev = items.get("revenue", {})
@@ -234,7 +240,18 @@ def _v(items: dict, key: str, end: str) -> Optional[float]:
     return None if f is None else f.value
 
 
-def _derive(items: dict[str, dict[str, Fact]], periods: list[FiscalPeriod], notes: list[DataNote]) -> None:
+def _reporting_currency(gaap: dict) -> Optional[str]:
+    """A non-USD currency the company reports revenue or assets in (convenience-translation filers), else None."""
+    for concept in ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "Assets"):
+        units = (gaap.get(concept) or {}).get("units") or {}
+        other = [u for u in units if len(u) == 3 and u.isalpha() and u.isupper() and u != "USD"]
+        if other:
+            return other[0]
+    return None
+
+
+def _derive(items: dict[str, dict[str, Fact]], periods: list[FiscalPeriod], notes: list[DataNote],
+            partial_usd: bool = False) -> None:
     for key in ("ebitda", "fcf", "total_debt", "net_debt"):
         items.setdefault(key, {})
     da_fallback_used = False
@@ -291,10 +308,12 @@ def _derive(items: dict[str, dict[str, Fact]], periods: list[FiscalPeriod], note
             items["fcf"][e] = _calc(ocf - abs(capex), p, "Cash from operations − Capital expenditure",
                                     ["ocf", "capex"])
         # Total debt from balance-sheet components (operating leases excluded).
-        debt = _total_debt(items, e)
+        # Convenience-translation filers tag only some lines in USD: no total is built from a subset.
+        debt = None if partial_usd else _total_debt(items, e)
         any_debt_line = any(_v(items, k, e) is not None for k in
-                            ("debt_current", "ltd_current", "st_borrowings", "ltd_noncurrent", "ltd_total"))
-        if debt is None and not any_debt_line and e in items.get("current_liabilities", {}):
+                            ("debt_current", "ltd_current", "st_borrowings", "ltd_noncurrent", "ltd_total",
+                             "conv_current", "conv_noncurrent"))
+        if debt is None and not partial_usd and not any_debt_line and e in items.get("current_liabilities", {}):
             # Classified balance sheet filed with no standard debt line for this year → inferred nil.
             # (Banks do not file classified balance sheets, so they never reach this branch.)
             debt = (0.0, "Inferred nil: classified balance sheet filed with no standard debt line this year "
@@ -346,6 +365,21 @@ def _total_debt(items: dict, e: str) -> Optional[tuple[float, str, list[str]]]:
         if st_borrow is not None:
             return ltd_total + st_borrow, "Long-term debt (incl. current) + Short-term borrowings", ["ltd_total", "st_borrowings"]
         return ltd_total, "Long-term debt (incl. current portion)", ["ltd_total"]
+    conv_nc, conv_c = _v(items, "conv_noncurrent", e), _v(items, "conv_current", e)
+    if conv_nc is not None or conv_c is not None:
+        # The only long-term debt tagged is convertible notes.
+        parts, names, inputs = [], [], []
+        if conv_nc is not None:
+            parts.append(conv_nc); names.append("Convertible notes (non-current)"); inputs.append("conv_noncurrent")
+        if debt_current is not None:
+            parts.append(debt_current); names.append("Current debt"); inputs.append("debt_current")
+        else:
+            for v, n, k in ((conv_c, "Convertible notes (current)", "conv_current"),
+                            (ltd_current, "Current portion of LTD", "ltd_current"),
+                            (st_borrow, "Short-term borrowings", "st_borrowings")):
+                if v is not None:
+                    parts.append(v); names.append(n); inputs.append(k)
+        return sum(parts), " + ".join(names), inputs
     # Only short-term lines found: long-term debt may be tagged with a custom extension
     # concept. Refuse to present a partial figure as "total debt".
     return None

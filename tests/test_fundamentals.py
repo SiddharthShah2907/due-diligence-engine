@@ -128,3 +128,30 @@ def test_nil_debt_not_inferred_when_a_debt_line_exists():
     f = build_fundamentals(cf)
     assert f.value("total_debt") is None
     assert f.value("net_debt") is None
+
+
+def test_convertible_notes_count_as_debt_when_no_other_debt_line():
+    # Regression: Cloudflare-style balance sheets (convertible notes only) read as debt-free.
+    cf = companyfacts({"Revenues": [annual(2024, 1000.0)], "LiabilitiesCurrent": [instant(2024, 300.0)],
+                       "ConvertibleDebtNoncurrent": [instant(2024, 500.0)],
+                       "ConvertibleDebtCurrent": [instant(2024, 120.0)]})
+    f = build_fundamentals(cf)
+    assert f.value("total_debt") == 620.0
+    assert "Convertible" in f.fact("total_debt").formula
+
+
+def test_convertible_breakdown_is_not_added_to_long_term_debt():
+    # A footnote breakdown of convertibles inside LongTermDebtNoncurrent must not be counted twice.
+    cf = companyfacts({"Revenues": [annual(2024, 1000.0)], "LiabilitiesCurrent": [instant(2024, 300.0)],
+                       "LongTermDebtNoncurrent": [instant(2024, 900.0)], "DebtCurrent": [instant(2024, 50.0)],
+                       "ConvertibleDebtNoncurrent": [instant(2024, 500.0)]})
+    assert build_fundamentals(cf).value("total_debt") == 950.0
+
+
+def test_non_usd_reporter_gets_a_note_and_no_partial_debt_total():
+    cf = companyfacts({"Revenues": [annual(2024, 1000.0)], "LiabilitiesCurrent": [instant(2024, 300.0)],
+                       "ConvertibleDebtNoncurrent": [instant(2024, 500.0)]})
+    cf["facts"]["us-gaap"]["Revenues"]["units"]["CNY"] = [annual(2024, 7100.0)]
+    f = build_fundamentals(cf)
+    assert f.value("total_debt") is None
+    assert any("reports in CNY" in n.message for n in f.notes)

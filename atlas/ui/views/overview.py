@@ -16,7 +16,7 @@ from ..state import watchlist, DEMO_TICKER, active_ticker, beta_from_prices, com
 
 MODULES = [
     ("Company Research", "Profile, key figures with filing-level provenance, revenue mix, filings."),
-    ("Financial Analysis", "Standardised statements, 25 ratios, trend detection and commercial interpretation."),
+    ("Financial Analysis", "Standardised statements, 24 ratios, trend detection and commercial interpretation."),
     ("Due Diligence", "12-section report separating facts, calculations, interpretations and assumptions."),
     ("Valuation", "Interactive DCF with sensitivity; data-driven comparable companies and implied values."),
     ("Risk Intelligence", "Rules-based risk register with evidence, implications and documented thresholds."),

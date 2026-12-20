@@ -195,6 +195,17 @@ ITEMS: tuple[LineItem, ...] = (
     LineItem("ltd_total", "Long-term debt incl. current portion", "balance", "instant", (
         "LongTermDebt",
     )),
+    # Convertible notes, used only when no other long-term debt line is tagged (Cloudflare, Datadog,
+    # Zscaler), so a footnote breakdown of convertibles inside LongTermDebt is never counted twice.
+    LineItem("conv_current", "Convertible notes — current", "balance", "instant", (
+        "ConvertibleDebtCurrent",
+        "ConvertibleNotesPayableCurrent",
+    )),
+    LineItem("conv_noncurrent", "Convertible notes — non-current", "balance", "instant", (
+        "ConvertibleDebtNoncurrent",
+        "ConvertibleLongTermNotesPayable",
+        "ConvertibleSubordinatedDebtNoncurrent",
+    )),
     LineItem("equity", "Shareholders' equity", "balance", "instant", (
         "StockholdersEquity",
         "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",

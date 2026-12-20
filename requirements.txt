@@ -8,7 +8,7 @@ anthropic>=2.23          # optional AI synthesis (Claude), used only when ANTHRO
 beautifulsoup4>=4.12     # 10-K text extraction
 lxml>=5.0                # XBRL instance / label linkbase parsing
 python-dotenv>=1.0
-yfinance>=0.2.40         # optional market data (set ATLAS_MARKET_DATA=0 to disable)
+yfinance>=0.2.40,<2     # optional market data (set ATLAS_MARKET_DATA=0 to disable)
 matplotlib>=3.8          # PDF report charts
 reportlab>=4.0           # PDF report export
 openpyxl>=3.1            # Excel model export

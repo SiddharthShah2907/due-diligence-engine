@@ -16,6 +16,7 @@ BALANCE = [("cash", "Cash & equivalents", ""), ("st_investments", "Short-term in
            ("current_liabilities", "Total current liabilities", "total"), ("debt_current", "Debt — current", "sub"),
            ("ltd_current", "Current portion of LTD", "sub"), ("st_borrowings", "Short-term borrowings", "sub"),
            ("ltd_noncurrent", "Long-term debt (non-current)", "sub"), ("ltd_total", "Long-term debt (incl. current)", "sub"),
+           ("conv_current", "Convertible notes — current", "sub"), ("conv_noncurrent", "Convertible notes — non-current", "sub"),
            ("total_debt", "Total debt", ""), ("net_debt", "Net debt", ""),
            ("total_liabilities", "Total liabilities", "total"), ("minority_interest", "Non-controlling interest", "sub"),
            ("equity", "Shareholders' equity", "total")]
