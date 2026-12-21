@@ -1,0 +1,54 @@
+# J.A.R.V.I.S.
+
+A free, voice-driven personal assistant for Windows. It runs on your own laptop and talks with a British voice. It can:
+
+- **Answer questions** and **help with schoolwork**, step by step.
+- **Write essays** and save them as Word documents.
+- **Make pictures**, and **narrated story videos** (a slideshow with zooms and fades, not AI video footage).
+- **Open apps and websites**: "open Spotify", "open BBC Bitesize", "search YouTube for lofi".
+- **Look things up live**: news, weather, scores.
+- **Remember you** between days: "remember I do A-level physics". You can also say "forget that I…".
+
+It costs nothing. The thinking is done by Google Gemini's free allowance. The voice is Microsoft's free neural voice ("Ryan").
+
+## Install (once)
+
+1. On GitHub, click **Code → Download ZIP**, then unzip it somewhere, e.g. `Documents\jarvis`.
+2. Double-click **`setup.bat`**.
+   - If Python isn't installed, it installs it, then asks you to run `setup.bat` again.
+   - If Windows shows "Windows protected your PC", click **More info → Run anyway**.
+3. A **JARVIS** shortcut appears on your desktop.
+
+## First start
+
+1. Double-click **JARVIS** on the desktop.
+2. Get your free key: go to <https://aistudio.google.com/apikey>, sign in with a Google account, click **Create API key**, and copy it.
+3. Paste the key into JARVIS and click **Save**.
+4. Click the glowing circle (or press **Ctrl+Space**) and talk. When Edge asks, click **Allow** for the microphone.
+
+## Using it
+
+| Do this | Say or type |
+|---|---|
+| Ask anything | "Why is the sky blue?" |
+| Homework help | "Walk me through solving 3x² + 5x − 2 = 0" |
+| Essay | "Write a 600-word essay on the causes of World War One" |
+| Picture | "Make me a picture of a castle on a cliff at sunset" |
+| Video | "Make a short video explaining the water cycle" |
+| Apps / sites | "Open Spotify" / "Open bbc.co.uk/bitesize" |
+| Memory | "Remember my favourite subject is chemistry" |
+
+- **Esc** stops him talking.
+- **New chat** clears the screen. He still remembers the facts you've told him.
+- Your essays, pictures and videos are saved in **Documents\JARVIS**.
+- Closing the window stops JARVIS about 15 seconds later.
+
+## If something goes wrong
+
+- **"I've used up today's free allowance"**: Google's free daily limit is used up. It resets the next day.
+- **No voice**: the Microsoft voice needs internet. Without it he falls back to Windows' built-in voice.
+- **Something else**: start him with **`JARVIS.bat`** instead. That shows a console window with the error messages.
+
+## For the curious
+
+`run.py` starts a small local web server (`jarvis/server.py`) and opens it as an Edge app window. `jarvis/brain.py` talks to Gemini and can call tools (`jarvis/toolbox.py`). Replies are spoken one sentence at a time while the rest is still being written, so he answers quickly. Run the tests with `pytest`.

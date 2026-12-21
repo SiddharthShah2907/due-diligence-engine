@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>J.A.R.V.I.S.</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="idle">
+  <header>
+    <div class="brand">J.A.R.V.I.S.</div>
+    <div class="state-label" id="stateLabel">Standing by</div>
+    <div class="actions">
+      <button id="newChat" title="Start a fresh conversation (memories are kept)">New chat</button>
+      <button id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="reactor" id="reactor" title="Click to talk (Ctrl+Space)">
+        <div class="ring r1"></div>
+        <div class="ring r2"></div>
+        <div class="ring r3"></div>
+        <div class="segments"></div>
+        <div class="core"></div>
+      </div>
+      <p class="hint" id="hint">Click the circle or press <kbd>Ctrl</kbd>+<kbd>Space</kbd> and speak.</p>
+    </section>
+
+    <section class="chat">
+      <div class="log" id="log" aria-live="polite">
+        <div class="welcome" id="welcome">At your service. Ask me a question, get help with homework, or say "make me a picture of…".</div>
+      </div>
+      <form class="composer" id="composer">
+        <button type="button" id="micBtn" class="mic" title="Talk (Ctrl+Space)" aria-label="Talk">🎙</button>
+        <textarea id="input" rows="1" placeholder="Ask me anything, sir…"></textarea>
+        <button type="submit" id="sendBtn" class="send" aria-label="Send">➤</button>
+      </form>
+    </section>
+  </main>
+
+  <div class="overlay hidden" id="setup">
+    <div class="panel">
+      <h2>Let's get me connected.</h2>
+      <ol>
+        <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and sign in with a Google account.</li>
+        <li>Click <b>Create API key</b>. It's free and needs no card.</li>
+        <li>Copy the key and paste it below.</li>
+      </ol>
+      <input id="keyInput" type="password" placeholder="Paste your Gemini API key" autocomplete="off">
+      <div class="row">
+        <button id="saveKey" class="primary">Save</button>
+        <button id="closeSetup" class="ghost">Cancel</button>
+      </div>
+      <p class="small" id="setupMsg"></p>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

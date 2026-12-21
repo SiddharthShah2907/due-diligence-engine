@@ -1,0 +1,5 @@
+aiohttp>=3.9
+google-genai>=1.0
+edge-tts>=7.0
+python-docx>=1.1
+imageio-ffmpeg>=0.5

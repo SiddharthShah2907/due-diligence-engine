@@ -1,0 +1,114 @@
+:root {
+  --bg: #05080d;
+  --panel: #0b121b;
+  --line: #16324a;
+  --text: #d7e9f7;
+  --muted: #6d8aa3;
+  --glow: #3cc8ff;
+  --glow-soft: rgba(60, 200, 255, 0.25);
+  --warm: #ffb347;
+  --level: 0;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: radial-gradient(ellipse at 30% 40%, #0a1a2a 0%, var(--bg) 60%);
+  color: var(--text);
+  font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+header {
+  display: flex; align-items: center; gap: 16px;
+  padding: 10px 18px; border-bottom: 1px solid var(--line);
+}
+.brand { letter-spacing: .35em; font-weight: 600; color: var(--glow); text-shadow: 0 0 12px var(--glow-soft); }
+.state-label { color: var(--muted); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+.actions { margin-left: auto; display: flex; gap: 8px; }
+button {
+  font: inherit; color: var(--text); background: transparent; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px;
+}
+button:hover { border-color: var(--glow); }
+button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+
+main { flex: 1; display: grid; grid-template-columns: minmax(280px, 42%) 1fr; min-height: 0; }
+@media (max-width: 800px) { main { grid-template-columns: 1fr; grid-template-rows: 240px 1fr; } }
+
+.stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+.hint { color: var(--muted); font-size: 13px; text-align: center; margin: 0 20px; }
+kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
+
+/* ---- Arc reactor ---- */
+.reactor {
+  --size: min(300px, 34vw);
+  position: relative; width: var(--size); height: var(--size); cursor: pointer;
+  transform: scale(calc(1 + var(--level) * 0.08));
+  transition: transform 60ms linear;
+}
+@media (max-width: 800px) { .reactor { --size: 180px; } }
+.ring, .segments, .core { position: absolute; border-radius: 50%; inset: 0; margin: auto; }
+.r1 { border: 2px solid var(--glow); box-shadow: 0 0 30px var(--glow-soft), inset 0 0 30px var(--glow-soft); opacity: .8; }
+.r2 { width: 78%; height: 78%; border: 1px dashed var(--glow); opacity: .55; animation: spin 24s linear infinite; }
+.r3 { width: 58%; height: 58%; border: 3px solid transparent; border-top-color: var(--glow); border-bottom-color: var(--glow);
+      opacity: .7; animation: spin 9s linear infinite reverse; }
+.segments {
+  width: 88%; height: 88%;
+  background: repeating-conic-gradient(var(--glow) 0 4deg, transparent 4deg 30deg);
+  -webkit-mask: radial-gradient(circle, transparent 62%, #000 63%, #000 70%, transparent 71%);
+          mask: radial-gradient(circle, transparent 62%, #000 63%, #000 70%, transparent 71%);
+  opacity: .5; animation: spin 40s linear infinite;
+}
+.core {
+  width: 30%; height: 30%;
+  background: radial-gradient(circle, #fff 0%, #bff0ff 25%, var(--glow) 55%, transparent 72%);
+  box-shadow: 0 0 calc(40px + var(--level) * 80px) var(--glow);
+  animation: breathe 4s ease-in-out infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes breathe { 50% { opacity: .75; } }
+
+body.listening { --glow: #7df9ff; }
+body.listening .r1 { animation: ping 1.4s ease-out infinite; }
+@keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(125, 249, 255, .6); } 100% { box-shadow: 0 0 0 40px rgba(125, 249, 255, 0); } }
+body.thinking .r2 { animation-duration: 3s; }
+body.thinking .r3 { animation-duration: 1.2s; }
+body.thinking .segments { animation-duration: 6s; }
+body.error { --glow: var(--warm); }
+
+/* ---- Chat ---- */
+.chat { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: rgba(8, 14, 22, .6); }
+.log { flex: 1; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.msg { max-width: 88%; padding: 10px 14px; border-radius: 12px; white-space: normal; word-wrap: break-word; }
+.msg.user { align-self: flex-end; background: #12304a; }
+.msg.jarvis { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
+.msg.status { align-self: flex-start; color: var(--muted); font-style: italic; padding: 0 4px; }
+.msg.error { align-self: flex-start; color: var(--warm); border: 1px solid #5a3b10; background: #1a1206; }
+.msg p { margin: 0 0 8px; } .msg p:last-child { margin-bottom: 0; }
+.msg ul, .msg ol { margin: 4px 0 8px 18px; padding: 0; }
+.msg h3, .msg h4 { margin: 8px 0 4px; color: var(--glow); font-size: 15px; }
+.msg code { background: #0e1d2b; padding: 1px 5px; border-radius: 4px; }
+.msg img, .msg video { display: block; max-width: 100%; max-height: 360px; border-radius: 8px; margin-top: 8px; border: 1px solid var(--line); }
+.msg .file { display: inline-block; margin-top: 8px; }
+.welcome { color: var(--muted); text-align: center; margin: auto; max-width: 340px; }
+
+.composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); align-items: flex-end; }
+.composer textarea {
+  flex: 1; resize: none; max-height: 160px; font: inherit; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px;
+}
+.mic, .send { width: 42px; height: 42px; padding: 0; border-radius: 50%; font-size: 17px; }
+body.listening .mic { background: var(--glow); color: #001; }
+
+/* ---- Setup ---- */
+.overlay { position: fixed; inset: 0; background: rgba(2, 5, 9, .92); display: flex; align-items: center; justify-content: center; }
+.hidden { display: none; }
+.panel { width: min(520px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px 26px; }
+.panel h2 { margin-top: 0; font-weight: 500; color: var(--glow); }
+.panel a { color: var(--glow); }
+.panel input { width: 100%; font: inherit; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: #060b11; color: var(--text); }
+.row { display: flex; gap: 8px; margin-top: 12px; }
+.primary { background: var(--glow); color: #001; border-color: var(--glow); }
+.ghost { color: var(--muted); }
+.small { font-size: 13px; color: var(--muted); min-height: 1em; }
+
+@media (prefers-reduced-motion: reduce) { .ring, .segments, .core { animation: none !important; } }
