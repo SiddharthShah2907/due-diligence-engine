@@ -52,3 +52,13 @@ It costs nothing. The thinking is done by Google Gemini's free allowance. The vo
 ## For the curious
 
 `run.py` starts a small local web server (`jarvis/server.py`) and opens it as an Edge app window. `jarvis/brain.py` talks to Gemini and can call tools (`jarvis/toolbox.py`). Replies are spoken one sentence at a time while the rest is still being written, so he answers quickly. Run the tests with `pytest`.
+
+## Browser edition (for laptops that block installing programs)
+
+If your laptop won't run `setup.bat` (for example a school laptop that says "blocked by group policy"), use **`browser/dist/jarvis.html`** instead:
+
+1. Download `jarvis.html`.
+2. Open it in Chrome: double-click it, or drag it into a Chrome window.
+3. Paste your free Gemini key when it asks.
+
+Nothing is installed. Your key and memories stay in that browser. What's different: the voice is Chrome's own ("Google UK English Male"), apps open only if they have link shortcuts (Spotify, Word, Teams, Settings…), essays download as `.doc`, and videos are silent slideshows with captions. Source is in `browser/src`; run `npm test` in `browser/` to rebuild and test it.
