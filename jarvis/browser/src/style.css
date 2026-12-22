@@ -122,3 +122,13 @@ body.listening .mic { background: var(--glow); color: #001; }
 .panel label { display: block; margin: 12px 0 4px; font-size: 13px; color: var(--muted); }
 .panel select { width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: #060b11; color: var(--text); }
 .danger { color: var(--warm); border-color: #5a3b10; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px; }
+.chips:empty { display: none; }
+.chip { display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 4px 6px 4px 4px; font-size: 13px; margin-top: 8px; }
+.chip img { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; }
+.chip button { border: none; padding: 0 4px; color: var(--muted); }
+.msg.user img { max-height: 160px; margin-top: 6px; border-radius: 6px; display: block; }
+#handsFree[aria-pressed="true"] { background: var(--glow); color: #001; border-color: var(--glow); }
+body.dragging .chat { outline: 2px dashed var(--glow); outline-offset: -8px; }

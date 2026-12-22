@@ -68,9 +68,12 @@ class ApiError extends Error {
   }
 }
 
+let turnAbort = null; // AbortController for the turn in progress (the Stop button)
+
 async function post(model, method, body, query = "") {
   const res = await fetch(`${API}/models/${model}:${method}${query}`, {
     method: "POST",
+    signal: turnAbort?.signal,
     headers: { "content-type": "application/json", "x-goog-api-key": store.key },
     body: JSON.stringify(body),
   });
@@ -101,17 +104,18 @@ async function* readSSE(res) {
 }
 
 const isQuota = (e) => e instanceof ApiError && (e.status === 429 || /RESOURCE_EXHAUSTED/.test(e.body));
-const isMissing = (e) => e instanceof ApiError && (e.status === 404 || /NOT_FOUND/.test(e.body));
+const isMissing = (e) => e instanceof ApiError && (e.status === 404 || /NOT_FOUND/.test(e.body)
+  || (e.status === 400 && !/API key/i.test(e.body) && /not (enabled|supported|available)|is not found/i.test(e.body)));
 
-/** Open a stream on the first model that answers; remember it for next time. */
-async function openStream(body) {
+/** Run fn(model) on each model in turn until one answers; the winner goes first next time. */
+async function withModels(fn) {
   const models = store.models;
   let sawQuota = false, last = null;
   for (const model of models) {
     try {
-      const res = await post(model, "streamGenerateContent", body, "?alt=sse");
+      const out = await fn(model);
       if (models[0] !== model) store.models = [model, ...models.filter((m) => m !== model)];
-      return readSSE(res);
+      return out;
     } catch (e) {
       if (isQuota(e) || isMissing(e)) { sawQuota ||= isQuota(e); last = e; continue; }
       throw e;
@@ -119,6 +123,11 @@ async function openStream(body) {
   }
   if (sawQuota) throw new Error(QUOTA_MSG);
   throw last || new Error("No models available");
+}
+
+/** Open a stream on the first model that answers. */
+async function openStream(body) {
+  return withModels(async (model) => readSSE(await post(model, "streamGenerateContent", body, "?alt=sse")));
 }
 
 function friendly(e) {
@@ -138,16 +147,28 @@ function history() {
   return turns.map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] }));
 }
 
+/** JSON-schema-ish → Gemini's documented Schema (upper-case types), which every model accepts. */
+function toGoogleSchema(x) {
+  if (Array.isArray(x)) return x.map(toGoogleSchema);
+  if (!x || typeof x !== "object") return x;
+  const out = {};
+  for (const [k, v] of Object.entries(x)) out[k] = k === "type" ? String(v).toUpperCase() : toGoogleSchema(v);
+  return out;
+}
+
 /** One user turn: stream text, run tools, loop until the model is done. */
-async function respond(userText, ui) {
-  const contents = [...history(), { role: "user", parts: [{ text: userText }] }];
-  const tools = [{ functionDeclarations: TOOLS.map(({ name, description, parameters }) => ({ name, description, parametersJsonSchema: parameters })) }];
-  let spoken = "";
+async function respond(userText, ui, files = []) {
+  const userParts = [{ text: userText }, ...files.map((f) => ({ inlineData: { mimeType: f.mimeType, data: f.data } }))];
+  const contents = [...history(), { role: "user", parts: userParts }];
+  const tools = [{ functionDeclarations: TOOLS.map(({ name, description, parameters }) => ({ name, description, parameters: toGoogleSchema(parameters) })) }];
+  let spoken = "", usedTools = false, blocked = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const stream = await openStream({ contents, tools, system_instruction: { parts: [{ text: systemPrompt() }] } });
     const parts = [], calls = [];
     for await (const chunk of stream) {
-      const cParts = chunk.candidates?.[0]?.content?.parts || [];
+      const cand = chunk.candidates?.[0];
+      if (chunk.promptFeedback?.blockReason || /SAFETY|BLOCK|PROHIBITED|RECITATION/.test(cand?.finishReason || "")) blocked = true;
+      const cParts = cand?.content?.parts || [];
       for (const p of cParts) {
         parts.push(p);
         if (p.functionCall) calls.push(p.functionCall);
@@ -155,6 +176,7 @@ async function respond(userText, ui) {
       }
     }
     if (!calls.length) break;
+    usedTools = true;
     contents.push({ role: "model", parts });
     const responses = [];
     for (const c of calls) {
@@ -170,8 +192,13 @@ async function respond(userText, ui) {
     }
     contents.push({ role: "user", parts: responses });
   }
-  if (!spoken.trim()) { spoken = "Done."; ui.text(spoken); }
-  addMessage("user", userText);
+  if (!spoken.trim()) {
+    spoken = blocked ? "I'm afraid I can't help with that one, sir."
+      : usedTools ? "Done." : "I didn't get an answer from Google that time. Could you ask again?";
+    ui.text(spoken);
+  }
+  // Photos aren't kept in memory (too big); just note what was attached.
+  addMessage("user", files.length ? `${userText}\n[Attached: ${files.map((f) => f.name).join(", ")}]` : userText);
   addMessage("assistant", spoken);
 }
 
@@ -428,13 +455,21 @@ const TOOLS = [
     name: "web_search",
     description: "Search the web for current information (news, weather, scores, prices, recent events).",
     parameters: obj({ query: S }, ["query"]),
-    async run({ query }) {
-      const res = await post(store.models[0], "generateContent", {
+    async run({ query }, ui) {
+      const data = await withModels(async (model) => (await post(model, "generateContent", {
         contents: [{ role: "user", parts: [{ text: String(query) }] }],
-        tools: [{ google_search: {} }],
-      });
-      const data = await res.json();
-      return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("") || "No results.";
+        tools: [{ googleSearch: {} }],
+      })).json());
+      const cand = data.candidates?.[0] || {};
+      const seen = new Set();
+      for (const ch of cand.groundingMetadata?.groundingChunks || []) {
+        const uri = ch.web?.uri;
+        if (uri && /^https?:/i.test(uri) && !seen.has(uri) && seen.size < 4) {
+          seen.add(uri);
+          ui.action(ch.web.title || new URL(uri).hostname, uri);
+        }
+      }
+      return (cand.content?.parts || []).map((p) => p.text || "").join("") || "No results.";
     },
   },
 ];
@@ -479,6 +514,7 @@ function pickVoice() {
 speechSynthesis.onvoiceschanged = loadVoices;
 
 let speaking = 0;
+const liveUtterances = new Set();
 function say(text) {
   const t = cleanForSpeech(text);
   if (!t) return;
@@ -489,12 +525,13 @@ function say(text) {
   u.rate = 1.05;
   speaking++;
   setState("speaking");
-  const end = () => { speaking = Math.max(0, speaking - 1); if (!speaking && !busy) setState("idle"); };
+  liveUtterances.add(u);
+  const end = () => { liveUtterances.delete(u); speaking = Math.max(0, speaking - 1); if (!speaking && !busy) setState("idle"); };
   u.onend = end;
   u.onerror = end;
   speechSynthesis.speak(u);
 }
-function hush() { speaking = 0; speechSynthesis.cancel(); }
+function hush() { speaking = 0; liveUtterances.clear(); speechSynthesis.cancel(); }
 
 // ===================== UI =====================
 const STATE_LABELS = { idle: "Standing by", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking", error: "Problem" };
@@ -507,7 +544,9 @@ function setState(s) {
 function setBusy(b) {
   busy = b;
   document.body.dataset.busy = String(b);
-  $("sendBtn").disabled = b;
+  $("sendBtn").textContent = b ? "■" : "➤";
+  $("sendBtn").title = b ? "Stop" : "Send";
+  $("sendBtn").setAttribute("aria-label", b ? "Stop" : "Send");
   if (!b && !speaking) setState("idle");
 }
 
@@ -612,26 +651,41 @@ function turnUI() {
 
 async function send(text) {
   text = text.trim();
-  if (!text || busy) return;
+  if (busy || (!text && !attachments.length)) return;
   if (!store.key) { showSetup(true); return; }
+  const files = attachments.splice(0);
+  renderChips();
+  if (!text) text = files.length > 1 ? "Please look at these." : "Please look at this.";
   hush();
   setBusy(true);
-  addMsg("user", renderMarkdown(text));
+  const bubble = addMsg("user", renderMarkdown(text));
+  for (const f of files) {
+    if (f.preview) { const img = document.createElement("img"); img.src = f.preview; img.alt = f.name; bubble.appendChild(img); }
+    else bubble.insertAdjacentHTML("beforeend", `<div class="small">📄 ${escapeHtml(f.name)}</div>`);
+  }
   setState("thinking");
   const ui = turnUI();
+  turnAbort = new AbortController();
   try {
-    await respond(text, ui);
+    await respond(text, ui, files);
     ui.flush();
   } catch (e) {
-    console.warn(e);
-    ui.error(friendly(e));
+    if (turnAbort.signal.aborted) { hush(); ui.text(" Stopped."); }
+    else { console.warn(e); ui.error(friendly(e)); }
   } finally {
+    turnAbort = null;
     setBusy(false);
   }
 }
 
+function stopTurn() {
+  if (turnAbort) turnAbort.abort();
+  hush();
+}
+
 $("composer").addEventListener("submit", (e) => {
   e.preventDefault();
+  if (busy) { stopTurn(); return; }
   const t = input.value;
   input.value = "";
   input.style.height = "";
@@ -649,11 +703,80 @@ $("newChat").onclick = () => {
   log.innerHTML = '<div class="welcome" id="welcome">Fresh page, sir. I still remember what you\'ve told me about yourself.</div>';
 };
 
+// ===================== attachments =====================
+const MAX_FILE_BYTES = 15 * 1024 * 1024;
+const attachments = []; // {name, mimeType, data (base64), preview?}
+
+const readAs = (file, how) => new Promise((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result);
+  r.onerror = () => fail(r.error);
+  r[how](file);
+});
+
+/** Shrink big photos so they upload fast and stay within Gemini's limits. */
+async function shrinkImage(dataUrl, max = 1600) {
+  const img = await loadImage(dataUrl);
+  const scale = Math.min(1, max / Math.max(img.width, img.height));
+  if (scale === 1 && dataUrl.length < 1_500_000) return dataUrl;
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.width * scale);
+  c.height = Math.round(img.height * scale);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.85);
+}
+
+async function addFiles(fileList) {
+  for (const file of fileList) {
+    const okType = /^image\//.test(file.type) || file.type === "application/pdf" || file.type === "text/plain";
+    if (!okType) { addMsg("error", `I can read photos, PDFs and text files, but not ${escapeHtml(file.name)}.`); continue; }
+    if (file.size > MAX_FILE_BYTES) { addMsg("error", `${escapeHtml(file.name)} is too big (over 15 MB).`); continue; }
+    let url = await readAs(file, "readAsDataURL");
+    if (/^image\//.test(file.type)) { try { url = await shrinkImage(url); } catch { /* keep original */ } }
+    const [, mimeType, data] = url.match(/^data:([^;]+);base64,(.*)$/s) || [];
+    if (!data) continue;
+    attachments.push({ name: file.name || "pasted image", mimeType, data, preview: /^image\//.test(mimeType) ? url : null });
+  }
+  renderChips();
+  input.focus();
+}
+
+function renderChips() {
+  const box = $("chips");
+  box.innerHTML = "";
+  attachments.forEach((f, i) => {
+    const chip = document.createElement("div");
+    chip.className = "chip";
+    chip.innerHTML = (f.preview ? `<img src="${f.preview}" alt="">` : "📄") + `<span>${escapeHtml(f.name)}</span>`;
+    const x = document.createElement("button");
+    x.type = "button"; x.textContent = "✕"; x.title = "Remove"; x.setAttribute("aria-label", `Remove ${f.name}`);
+    x.onclick = () => { attachments.splice(i, 1); renderChips(); };
+    chip.appendChild(x);
+    box.appendChild(chip);
+  });
+}
+
+$("attachBtn").onclick = () => $("fileInput").click();
+$("fileInput").onchange = (e) => { addFiles([...e.target.files]); e.target.value = ""; };
+document.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+document.addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dragging"); });
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dragging"); });
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  document.body.classList.remove("dragging");
+  if (e.dataTransfer?.files?.length) addFiles([...e.dataTransfer.files]);
+});
+
 // ===================== speech in =====================
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const getSR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false;
 
 function startListening() {
+  const SR = getSR();
+  if (handsFree) { awaitingCommand = true; setState("listening"); return; }
   if (!SR) { addMsg("error", "Voice input isn't available in this browser. Typing still works."); return; }
   if (listening || busy) return;
   hush();
@@ -687,6 +810,56 @@ function startListening() {
   rec.start();
 }
 const toggleListening = () => (listening ? rec?.stop() : startListening());
+
+// ---- Hands-free: keep listening, act on "Jarvis, ..." ----
+let handsFree = false, wakeRec = null, awaitingCommand = false, awaitTimer = null;
+const WAKE = /\b(?:hey\s+|ok\s+|okay\s+)?jarvis\b[\s,.!?:;-]*(.*)$/i;
+
+function onWakeResult(e) {
+  for (let i = e.resultIndex; i < e.results.length; i++) {
+    const r = e.results[i];
+    if (!r.isFinal) continue;
+    const heard = String(r[0].transcript || "").trim();
+    if (!heard || busy || speechSynthesis.speaking) continue; // don't answer my own voice
+    if (awaitingCommand) { clearTimeout(awaitTimer); awaitingCommand = false; send(heard.replace(WAKE, "$1") || heard); continue; }
+    const m = heard.match(WAKE);
+    if (!m) continue;
+    const command = m[1].trim();
+    if (command) send(command);
+    else { // just "Jarvis": wait a few seconds for the request
+      awaitingCommand = true;
+      setState("listening");
+      say("Yes, sir?");
+      clearTimeout(awaitTimer);
+      awaitTimer = setTimeout(() => { awaitingCommand = false; if (!busy) setState("idle"); }, 8000);
+    }
+  }
+}
+
+function startHandsFree() {
+  const SR = getSR();
+  if (!SR) { addMsg("error", "Hands-free needs Chrome's voice recognition, which isn't available here."); return false; }
+  wakeRec = new SR();
+  wakeRec.lang = "en-GB";
+  wakeRec.continuous = true;
+  wakeRec.interimResults = false;
+  wakeRec.onresult = onWakeResult;
+  wakeRec.onerror = (e) => {
+    if (e.error === "not-allowed") { addMsg("error", "I need microphone permission for hands-free mode, sir."); setHandsFree(false); }
+  };
+  wakeRec.onend = () => { if (handsFree) setTimeout(() => { if (handsFree) { try { wakeRec.start(); } catch { /* already running */ } } }, 300); };
+  try { wakeRec.start(); } catch { /* already running */ }
+  return true;
+}
+
+function setHandsFree(on) {
+  handsFree = on && startHandsFree();
+  if (!handsFree && wakeRec) { const r = wakeRec; wakeRec = null; r.onend = null; try { r.abort(); } catch { /* ignore */ } }
+  awaitingCommand = false;
+  $("handsFree").setAttribute("aria-pressed", String(handsFree));
+  if (handsFree) addMsg("status", 'Hands-free on. Say "Jarvis" and then your request.');
+}
+$("handsFree").onclick = () => setHandsFree(!handsFree);
 $("micBtn").onclick = toggleListening;
 $("reactor").onclick = toggleListening;
 document.addEventListener("keydown", (e) => {

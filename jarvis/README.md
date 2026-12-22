@@ -61,4 +61,10 @@ If your laptop won't run `setup.bat` (for example a school laptop that says "blo
 2. Open it in Chrome: double-click it, or drag it into a Chrome window.
 3. Paste your free Gemini key when it asks.
 
-Nothing is installed. Your key and memories stay in that browser. What's different: the voice is Chrome's own ("Google UK English Male"), apps open only if they have link shortcuts (Spotify, Word, Teams, Settings…), essays download as `.doc`, and videos are silent slideshows with captions. Source is in `browser/src`; run `npm test` in `browser/` to rebuild and test it.
+Nothing is installed. Your key and memories stay in that browser.
+
+Extras in the browser edition:
+- **📎 Homework photos:** attach a photo, screenshot or PDF (or paste / drag it in) and ask "check my answers".
+- **👂 Hands-free:** turn it on and just say "Jarvis, …" from across the room. It ignores other talk.
+- **■ Stop:** while JARVIS is answering, the send button becomes a stop button.
+- Web searches show their sources as links. What's different: the voice is Chrome's own ("Google UK English Male"), apps open only if they have link shortcuts (Spotify, Word, Teams, Settings…), essays download as `.doc`, and videos are silent slideshows with captions. Source is in `browser/src`; run `npm test` in `browser/` to rebuild and test it.

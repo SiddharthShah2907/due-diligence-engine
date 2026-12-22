@@ -1,52 +1,10 @@
 // Drives the real jarvis.html in Chromium; Gemini is replaced by scripted replies.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const { chromium } = require("playwright");
+const { open, ask, jarvisText, sse, text, call, launch, close } = require("./helpers");
 
-const PAGE = "file://" + path.join(__dirname, "..", "dist", "jarvis.html");
-let browser;
-before(async () => { browser = await chromium.launch(); });
-after(async () => { await browser.close(); });
-
-const sse = (...chunks) => chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("");
-const text = (t) => ({ candidates: [{ content: { role: "model", parts: [{ text: t }] } }] });
-const call = (name, args) => ({ candidates: [{ content: { role: "model", parts: [{ functionCall: { name, args } }] } }] });
-
-// script: array of handlers, consumed one per Gemini request: {status, body} or fn(req)->{status, body}
-async function open({ key = "test-key", script = [], storage = {} } = {}) {
-  const ctx = await browser.newContext({ acceptDownloads: true });
-  const page = await ctx.newPage();
-  const requests = [];
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  await page.route("**/generativelanguage.googleapis.com/**", async (route) => {
-    const req = route.request();
-    requests.push({ url: req.url(), body: req.postDataJSON() });
-    let h = script.shift() || { status: 500, body: "no script left" };
-    if (typeof h === "function") h = h(req);
-    await route.fulfill({ status: h.status || 200, contentType: h.type || "text/event-stream", body: h.body });
-  });
-  await page.route("**/image.pollinations.ai/**", (r) => r.fulfill({ status: 404, body: "" }));
-  await page.addInitScript(({ key, storage }) => {
-    if (key) localStorage.setItem("jarvis.apiKey", key);
-    for (const [k, v] of Object.entries(storage)) localStorage.setItem(k, v);
-    window.__spoken = [];
-    window.speechSynthesis.speak = (u) => { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 5); };
-    window.__opened = [];
-    window.open = (url) => { window.__opened.push(url); return {}; };
-    window.JARVIS_TEST = { secondsPerScene: 0.4 };
-  }, { key, storage });
-  await page.goto(PAGE);
-  return { page, ctx, requests, errors };
-}
-
-async function ask(page, q) {
-  await page.fill("#input", q);
-  await page.press("#input", "Enter");
-  await page.waitForFunction(() => document.body.dataset.busy === "false", null, { timeout: 15000 });
-}
-const jarvisText = (page) => page.$$eval(".msg.jarvis, .msg.error", (els) => els.map((e) => e.innerText.trim()));
+before(launch);
+after(close);
 
 test("asks for a key when none is stored, then remembers it", async () => {
   const { page, ctx } = await open({ key: null });
@@ -116,6 +74,7 @@ test("remembers facts and past conversation after a reload", async () => {
   const { page, ctx, requests } = await open({
     script: [{ body: sse(call("remember", { fact: "Studies A-level chemistry" })) }, { body: sse(text("Noted.")) },
              { body: sse(text("Chemistry, sir.")) }],
+    persistent: true,
   });
   await ask(page, "remember I study chemistry");
   await page.reload();

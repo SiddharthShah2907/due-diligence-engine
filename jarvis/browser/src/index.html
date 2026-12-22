@@ -13,6 +13,7 @@
     <div class="brand">J.A.R.V.I.S.</div>
     <div class="state-label" id="stateLabel">Standing by</div>
     <div class="actions">
+      <button id="handsFree" aria-pressed="false" title='Hands-free: keep listening and answer when you say "Jarvis…"'>👂 Hands-free</button>
       <button id="newChat" title="Clear the screen (I keep what you've told me about yourself)">New chat</button>
       <button id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
     </div>
@@ -27,15 +28,18 @@
         <div class="segments"></div>
         <div class="core"></div>
       </div>
-      <p class="hint">Click the circle or press <kbd>Ctrl</kbd>+<kbd>Space</kbd> and speak. <kbd>Esc</kbd> stops me talking.</p>
+      <p class="hint">Say <b>"Jarvis, …"</b> in hands-free mode, or click the circle or press <kbd>Ctrl</kbd>+<kbd>Space</kbd> and speak. <kbd>Esc</kbd> stops me talking.</p>
     </section>
 
     <section class="chat">
       <div class="log" id="log" aria-live="polite">
         <div class="welcome" id="welcome">At your service. Ask me a question, get help with homework, or say "make me a picture of…".</div>
       </div>
+      <div class="chips" id="chips"></div>
       <form class="composer" id="composer">
         <button type="button" id="micBtn" class="mic" title="Talk (Ctrl+Space)" aria-label="Talk">🎙</button>
+        <button type="button" id="attachBtn" class="mic" title="Attach a photo, screenshot or PDF (you can also paste or drag one in)" aria-label="Attach a file">📎</button>
+        <input type="file" id="fileInput" accept="image/*,application/pdf,text/plain" multiple hidden>
         <textarea id="input" rows="1" placeholder="Ask me anything, sir…"></textarea>
         <button type="submit" id="sendBtn" class="send" aria-label="Send">➤</button>
       </form>
