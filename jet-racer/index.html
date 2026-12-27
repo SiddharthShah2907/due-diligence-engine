@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fjordline</title>
+<meta name="claude:search" content="Fjordline is a 3D jet racing game played in the browser. The player flies a race jet against five rivals through eroded mountains and over a rolling sea, threading gates and skimming low to recharge boost. Three courses at golden hour, noon and dusk, with volumetric clouds. Works with keyboard, gamepad or touch.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;800&family=Saira:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="load">
+<canvas id="view" aria-label="Race view"></canvas>
+
+<div id="hud" aria-hidden="true">
+  <div class="pos"><b id="h-pos">6</b><span id="h-of">of 6</span></div>
+  <div class="clock"><span id="h-lap">Lap 1 of 2</span><b id="h-time">0:00.00</b><span id="h-last"></span></div>
+  <canvas id="map" width="320" height="320"></canvas>
+  <div class="speed"><div><b id="h-speed">0</b><span>km/h</span></div><div class="boost" id="h-boost"><i></i></div><p id="h-hint">Boost</p></div>
+  <div id="marker"><svg viewBox="-50 -50 100 100"><path d="M-46 0-23-40H23L46 0 23 40H-23Z"/></svg><span></span></div>
+  <div id="arrow"><svg viewBox="0 0 40 40"><path d="M4 6 36 20 4 34 12 20Z"/></svg></div>
+</div>
+<div id="toast" role="status"></div>
+
+<main id="menu">
+  <h1>Fjordline</h1>
+  <div id="courses" role="radiogroup" aria-label="Course"></div>
+  <button id="start" class="go">Start race</button>
+  <div class="opts">
+    <label>Graphics <select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <label><input type="checkbox" id="invert"> Invert pitch</label>
+    <label><input type="checkbox" id="mute"> Mute</label>
+  </div>
+  <dl class="keys">
+    <div><dt>Steer</dt><dd>Arrows or WASD</dd></div><div><dt>Boost</dt><dd>Shift or Space</dd></div><div><dt>Airbrake, tighter turns</dt><dd>Ctrl or X</dd></div><div><dt>Camera</dt><dd>C</dd></div><div><dt>Pause</dt><dd>P or Esc</dd></div>
+  </dl>
+  <p class="tip">Fly within 48 m of the ground or sea to refill boost. Miss a gate and you lose it all.</p>
+</main>
+
+<section id="pause" class="panel"><h2>Paused</h2><button class="go" id="resume">Resume</button><button id="restart">Restart race</button><button id="quit">Change course</button></section>
+<section id="results" class="panel"><h2 id="r-title"></h2><p id="r-sub"></p><table><tbody id="r-body"></tbody></table><button class="go" id="again">Race again</button><button id="back">Change course</button></section>
+<section id="load"><h1>Fjordline</h1><div class="bar"><i id="bar"></i></div><p id="load-text">Starting up</p></section>
+
+<div id="touch"><div id="stick"><i></i></div><button id="t-brake">Brake</button><button id="t-boost">Boost</button><button id="t-pause" aria-label="Pause">II</button></div>
+
+<script src="vendor/three.min.js"></script>
+<script src="js/glsl.js"></script>
+<script src="js/course.js"></script>
+<script src="js/flight.js"></script>
+<script src="js/world.js"></script>
+<script src="js/surfaces.js"></script>
+<script src="js/jet.js"></script>
+<script src="js/fx.js"></script>
+<script src="js/post.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
